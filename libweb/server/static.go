@@ -1,11 +1,29 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 )
+
+// Embedded files never change while the app runs, so hash each once and use it
+// as an ETag: the browser revalidates (instant 304) instead of trusting a
+// one-hour cache, so an update is never run against stale scripts.
+var etagCache sync.Map // name -> string
+
+func etagFor(name string, data []byte) string {
+	if v, ok := etagCache.Load(name); ok {
+		return v.(string)
+	}
+	sum := sha256.Sum256(data)
+	tag := `W/"` + hex.EncodeToString(sum[:8]) + `"`
+	etagCache.Store(name, tag)
+	return tag
+}
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -57,8 +75,12 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, root fs.FS, n
 	case strings.HasSuffix(name, ".png"):
 		w.Header().Set("Content-Type", "image/png")
 	}
-	if name != "index.html" {
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+	tag := etagFor(name, data)
+	w.Header().Set("ETag", tag)
+	w.Header().Set("Cache-Control", "no-cache")
+	if inm := r.Header.Get("If-None-Match"); inm != "" && (inm == tag || strings.Contains(inm, tag)) {
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
 	_, _ = w.Write(data)
 }

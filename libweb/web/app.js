@@ -2356,6 +2356,7 @@ function mountVideoPlayer(stage, it) {
     </div>`;
   const video = stage.querySelector("video");
   video.autoplay = true;
+  if (it && it.mediaKey) video.poster = thumbURL(it, 640, false);   // picture instead of black while loading
   video.__dur = it && it.durationMs > 0 ? it.durationMs / 1000 : 0;
   stage.style.position = "relative";
   try {
@@ -2401,8 +2402,24 @@ function mountVideoPlayer(stage, it) {
   video.addEventListener("pause", setPlayIcon);
   video.addEventListener("volumechange", () => {
     setMuteIcon();
+    // An automatic mute (autoplay fallback) is not the user's choice: don't save it.
+    if (video.__autoMuted) { if (video.muted) return; video.__autoMuted = false; }
     try { localStorage.setItem("gh_vol", JSON.stringify({ v: video.volume, m: video.muted })); } catch {  }
   });
+  // Some browsers (iOS Safari especially) refuse autoplay with sound. Start
+  // muted instead of leaving a frozen first frame.
+  video.addEventListener("loadeddata", () => {
+    if (!video.paused) return;
+    const p = video.play();
+    if (p && p.catch) p.catch((e) => {
+      if (e && e.name === "NotAllowedError" && video.isConnected) {
+        video.__autoMuted = true;
+        video.muted = true;
+        video.play().catch(() => {});
+        toast("Autoplay was blocked, so it started muted. Tap the speaker for sound.", "", 4000);
+      }
+    });
+  }, { once: true });
   setPlayIcon();
   setMuteIcon();
 
@@ -2647,8 +2664,33 @@ function mountVideoPlayer(stage, it) {
   return video;
 }
 
-const directFailed = new Set();   // media keys whose direct stream errored
-let hlsBroken = false;            // set once HLS has failed hard this session
+// Failures expire, so one transient error never disables a playback path for
+// the rest of the session.
+const FAIL_TTL = 5 * 60 * 1000;
+const directFailed = {            // media keys whose direct stream errored
+  m: new Map(),
+  has(k) { const t = this.m.get(k); return !!t && Date.now() - t < FAIL_TTL; },
+  add(k) { this.m.set(k, Date.now()); },
+};
+let hlsBrokenAt = 0;              // when HLS last failed hard
+const hlsDown = () => Date.now() - hlsBrokenAt < FAIL_TTL;
+let rangeOkSession = false;       // server honoured byte ranges once: skip the probe
+
+// Open the next video's link ahead of time (1 byte), so pressing next starts
+// without waiting for the link lookup and connection setup.
+const warmedNext = new Set();
+function warmNextVideo() {
+  const v = S.viewer;
+  if (!v) return;
+  try { if (navigator.connection && navigator.connection.saveData) return; } catch {  }
+  const nx = v.list[v.idx + 1];
+  if (!nx || nx.type !== "video" || warmedNext.has(nx.mediaKey)) return;
+  warmedNext.add(nx.mediaKey);
+  if (warmedNext.size > 200) warmedNext.clear();
+  fetch(`/api/media/${encodeURIComponent(nx.mediaKey)}/video`, { headers: { Range: "bytes=0-0" } })
+    .then((r) => { if (r.body) r.body.cancel(); })
+    .catch(() => {});
+}
 
 function resumeAt(stage, t) {
   const v = stage.querySelector("video");
@@ -2679,26 +2721,45 @@ async function startVideo(stage, it) {
     const ts = Number(localStorage.getItem("gh_norange")) || 0;
     noRange = ts > 0 && Date.now() - ts < 86400000;
   } catch {  }
-  if (noRange && it.durationMs > 30000 && !hlsBroken && !directFailed.has(it.mediaKey)) {
+  if (noRange && it.durationMs > 30000 && !hlsDown() && !directFailed.has(it.mediaKey)) {
     playHLS(stage, it);
     return;
   }
   const video = mountVideoPlayer(stage, it);
   video.__mode = "direct";
+  video.preload = "auto";
   const src = `/api/media/${encodeURIComponent(it.mediaKey)}/video`;
   video.src = src;
-  video.addEventListener("error", () => {
+  video.addEventListener("playing", warmNextVideo, { once: true });
+  // A network error (code 2) gets one quiet retry at the same position; an
+  // unsupported or undecodable format (codes 3/4) goes straight to HLS.
+  let retried = false;
+  const onErr = () => {
+    if (!retried && video.isConnected && video.error && video.error.code === 2) {
+      retried = true;
+      const t = video.currentTime;
+      video.src = src + "?r=" + Date.now();
+      video.addEventListener("loadedmetadata", () => {
+        try { if (t > 0) video.currentTime = t; } catch {  }
+        video.play().catch(() => {});
+      }, { once: true });
+      video.addEventListener("error", onErr, { once: true });
+      return;
+    }
     directFailed.add(it.mediaKey);
     if (S.viewer) playHLS(stage, it);
-  }, { once: true });
+  };
+  video.addEventListener("error", onErr, { once: true });
   const long = !it.durationMs || it.durationMs > 30000;
+  if (rangeOkSession) { video.__probe = { status: 206, range: "(confirmed earlier)", ok: true }; return; }
   probeRange(src).then((p) => {
     video.__probe = p;
+    if (p.ok && p.status === 206) rangeOkSession = true;
     try {
       if (p.ok) localStorage.removeItem("gh_norange");
       else if (p.status === 200) localStorage.setItem("gh_norange", String(Date.now()));
     } catch {  }
-    if (p.ok || !long || hlsBroken || !video.isConnected || !S.viewer || S.viewer.list[S.viewer.idx] !== it) return;
+    if (p.ok || !long || hlsDown() || !video.isConnected || !S.viewer || S.viewer.list[S.viewer.idx] !== it) return;
     const t = video.currentTime;
     playHLS(stage, it);
     const v = stage.querySelector("video");
@@ -2972,7 +3033,7 @@ async function playHLS(stage, it) {
         hls.recoverMediaError();
         return;
       }
-      hlsBroken = true;
+      hlsBrokenAt = Date.now();
       if (!directFailed.has(it.mediaKey) && S.viewer && S.viewer.list[S.viewer.idx] === it) {
         console.error("[player] HLS fatal error, falling back to direct stream", data);
         const t = video.currentTime;
@@ -2990,6 +3051,16 @@ async function playHLS(stage, it) {
     });
   } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
     video.src = `/api/media/${encodeURIComponent(it.mediaKey)}/hls.m3u8`;
+    video.addEventListener("error", () => {
+      hlsBrokenAt = Date.now();
+      if (!directFailed.has(it.mediaKey) && S.viewer && S.viewer.list[S.viewer.idx] === it) {
+        const t = video.currentTime;
+        startVideo(stage, it);
+        resumeAt(stage, t);
+      } else if (stage.isConnected) {
+        stage.innerHTML = `<div class="muted">Playback failed. Try downloading the original instead.</div>`;
+      }
+    }, { once: true });
   } else {
     stage.innerHTML = `<div class="muted">HLS not supported in this browser.</div>`;
   }

@@ -271,17 +271,38 @@ func (s *Server) handleMediaDownload(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMediaVideo(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
+	if !proxy.ValidMediaKey(key) {
+		jsonError(w, http.StatusBadRequest, "invalid media key")
+		return
+	}
+	pick := func(info *gphotos.DownloadInfo) string {
+		return firstNonEmpty(info.VideoURL, info.OriginalURL, info.EditedURL)
+	}
 	info, err := s.downloadInfo(r, key)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	url := firstNonEmpty(info.VideoURL, info.OriginalURL, info.EditedURL)
+	url := pick(info)
 	if url == "" {
 		jsonError(w, http.StatusNotFound, "no streamable URL for this item")
 		return
 	}
-	s.files.Handler(w, r, url, "")
+	// Signed links expire. If Google rejects the cached one, drop it, ask for a
+	// fresh link and retry once, so the player never sees the failure.
+	refresh := func() (string, error) {
+		dlCache.Lock()
+		delete(dlCache.m, key)
+		dlCache.Unlock()
+		fresh, err := s.downloadInfo(r, key)
+		if err != nil {
+			return "", err
+		}
+		return pick(fresh), nil
+	}
+	// Cacheable (successful responses only) so scrubbing back and reopening
+	// a video reuse what the browser already has.
+	s.files.HandlerRefresh(w, r, url, refresh, "", "private, max-age=600")
 }
 
 func (s *Server) handleMediaHLS(w http.ResponseWriter, r *http.Request) {

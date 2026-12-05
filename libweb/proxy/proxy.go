@@ -306,21 +306,65 @@ type FileProxy struct {
 }
 
 func (fp *FileProxy) Handler(w http.ResponseWriter, r *http.Request, upstreamURL, disposition string) {
-	if err := urlValidator(upstreamURL); err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
+	fp.HandlerRefresh(w, r, upstreamURL, nil, disposition, "")
+}
 
-	resp, err := fp.fetchGET(r.Context(), upstreamURL, r.Header.Get("Range"))
-	if err != nil {
-		http.Error(w, "fetch failed: "+err.Error(), http.StatusBadGateway)
-		return
+// linkExpired reports upstream statuses that mean a signed download link has
+// gone stale and a fresh one should be requested.
+func linkExpired(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+		return true
+	}
+	return false
+}
+
+// HandlerRefresh streams a file like Handler, with two extras for playback:
+// if the link turns out to be expired, refresh() is asked for a new one and the
+// request is retried once before anything has been sent to the client (so the
+// player never sees the failure); and cacheControl, if set, is added to
+// successful responses only (never to errors).
+func (fp *FileProxy) HandlerRefresh(w http.ResponseWriter, r *http.Request, upstreamURL string, refresh func() (string, error), disposition, cacheControl string) {
+	var resp *http.Response
+	for attempt := 0; ; attempt++ {
+		if err := urlValidator(upstreamURL); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		var err error
+		resp, err = fp.fetchGET(r.Context(), upstreamURL, r.Header.Get("Range"))
+		if err != nil {
+			http.Error(w, "fetch failed: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		if attempt == 0 && refresh != nil && linkExpired(resp.StatusCode) {
+			_ = resp.Body.Close()
+			fresh, rerr := refresh()
+			if rerr != nil || fresh == "" {
+				http.Error(w, "link expired and could not be refreshed", http.StatusBadGateway)
+				return
+			}
+			upstreamURL = fresh
+			continue
+		}
+		break
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		// Pass it through: the player asked past the end and can recover.
+		if v := resp.Header.Get("Content-Range"); v != "" {
+			w.Header().Set("Content-Range", v)
+		}
+		http.Error(w, "range not satisfiable", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		http.Error(w, fmt.Sprintf("upstream status %d", resp.StatusCode), http.StatusBadGateway)
 		return
+	}
+	if cacheControl != "" {
+		w.Header().Set("Cache-Control", cacheControl)
 	}
 
 	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"} {
@@ -354,9 +398,9 @@ type HLSProxy struct {
 
 const (
 	prefetchDepth        = 4
-	segCacheMaxEntries   = 24
+	segCacheMaxEntries   = 16
 	segCacheTTL          = 90 * time.Second
-	maxSegmentCacheBytes = 16 << 20
+	maxSegmentCacheBytes = 12 << 20
 )
 
 type segEntry struct {
@@ -552,7 +596,9 @@ func (hp *HLSProxy) rewrite(body []byte, baseURL string) []byte {
 		}
 		lines[i] = hp.proxyURI(trimmed, base)
 	}
-	if len(segs) > 0 && bytes.Contains(body, []byte("#EXTINF")) {
+	// Byte-range playlists point every segment at the same file; read-ahead
+	// would only download that whole file again and again, so skip it.
+	if len(segs) > 0 && bytes.Contains(body, []byte("#EXTINF")) && !bytes.Contains(body, []byte("#EXT-X-BYTERANGE")) {
 		hp.recordSequence(segs)
 	}
 	return []byte(strings.Join(lines, "\n"))
@@ -605,8 +651,11 @@ func (hp *HLSProxy) SegmentHandler(w http.ResponseWriter, r *http.Request, upstr
 			hp.dropEntry(upstreamURL, e)
 		}
 	}
-	// Start the following segments now so their waits overlap with this one.
-	hp.prefetchNext(upstreamURL)
+	// Start the following segments now so their waits overlap with this one
+	// (not for Range requests: read-ahead fetches whole files).
+	if r.Header.Get("Range") == "" {
+		hp.prefetchNext(upstreamURL)
+	}
 
 	started := time.Now()
 	resp, err := hp.fetchGET(r.Context(), upstreamURL, r.Header.Get("Range"))

@@ -36,6 +36,10 @@ jobs:
           go-version-file: ${{ env.APP_DIR }}/go.mod
           cache-dependency-path: ${{ env.APP_DIR }}/go.sum
 
+      - name: Test (proxy / video streaming)
+        working-directory: ${{ env.APP_DIR }}
+        run: go test ./libweb/proxy/...
+
       - name: Build
         working-directory: ${{ env.APP_DIR }}
         env:
