@@ -4,9 +4,6 @@ name: Console - Linux
 # No Wails, Node or GTK needed: it is plain Go (same as ./build-console.sh).
 on:
   workflow_dispatch:
-  push:
-    branches: [main, master]
-    tags: ["v*"]
 
 permissions:
   contents: read

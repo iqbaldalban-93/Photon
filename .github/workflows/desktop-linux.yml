@@ -1,7 +1,7 @@
 name: Desktop - Linux
 
 # Builds the Photon desktop app (Wails GUI) for Linux only.
-# Run it by hand from the Actions tab, or it runs on pushes to main/master and on v* tags.
+# Manual only: run it from the Actions tab with "Run workflow".
 on:
   workflow_dispatch:
     inputs:
@@ -9,9 +9,6 @@ on:
         description: "Also build AppImage, .deb, .rpm and Arch packages (same as ./build-linux.sh package)"
         type: boolean
         default: false
-  push:
-    branches: [main, master]
-    tags: ["v*"]
 
 permissions:
   contents: read

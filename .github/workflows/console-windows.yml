@@ -5,9 +5,6 @@ name: Console - Windows
 # the same result as running build-console.bat on Windows.
 on:
   workflow_dispatch:
-  push:
-    branches: [main, master]
-    tags: ["v*"]
 
 permissions:
   contents: read

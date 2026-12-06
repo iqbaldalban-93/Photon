@@ -1,12 +1,9 @@
 name: Desktop - Windows
 
 # Builds the Photon desktop app (Wails GUI) for Windows only: Photon.exe and the NSIS installer.
-# Run it by hand from the Actions tab, or it runs on pushes to main/master and on v* tags.
+# Manual only: run it from the Actions tab with "Run workflow".
 on:
   workflow_dispatch:
-  push:
-    branches: [main, master]
-    tags: ["v*"]
 
 permissions:
   contents: read
