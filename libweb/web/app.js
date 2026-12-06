@@ -1754,6 +1754,11 @@ function viewerKeys(e) {
 // queues a seek per event; on HLS/transcoded video each one is slow, so the
 // player keeps jumping after the key is released.
 const SEEK_COMMIT_MS = 120;
+// Holding the back/forward buttons with the mouse imitates holding an arrow key:
+// one jump on press, then after KEY_REPEAT_DELAY_MS the jump repeats every
+// KEY_REPEAT_INTERVAL_MS (about 30 per second, a typical keyboard repeat rate).
+const KEY_REPEAT_DELAY_MS = 500;
+const KEY_REPEAT_INTERVAL_MS = 33;
 function seekVideoBy(vid, delta) {
   if (vid.__clearPending) vid.__clearPending();
   const now = Date.now();
@@ -1933,6 +1938,9 @@ function wireViewerGestures(el, isVideo) {
 
   layer.addEventListener("pointerdown", (e) => {
     if (!S.viewer || e.target.closest(".vbar, .playlist, .vnav, button, input, select, a")) return;
+    // Swipe-to-skip / drag-to-close is a touch/pen gesture. With a mouse, holding
+    // the left button and moving must not drag the video around.
+    if (isVideo && e.pointerType === "mouse") return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 1) {
       mode = "drag"; axis = null;
@@ -2367,7 +2375,10 @@ function mountVideoPlayer(stage, it) {
   if (it && it.type === "video") trackWatched(video, it);
   if (!matchMedia("(hover: none)").matches) {
     let clickTimer = null;
-    video.addEventListener("click", () => {
+    let downX = 0, downY = 0;
+    video.addEventListener("pointerdown", (e) => { downX = e.clientX; downY = e.clientY; });
+    video.addEventListener("click", (e) => {
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // a drag, not a click
       if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; return; }
       clickTimer = setTimeout(() => {
         clickTimer = null;
@@ -2460,9 +2471,46 @@ function mountVideoPlayer(stage, it) {
     if (video.paused) video.play().catch(() => {});
     else video.pause();
   });
-  const seekBy = (delta) => seekVideoBy(video, delta);
-  $("vbBack").addEventListener("click", () => seekBy(-5));
-  $("vbFwd").addEventListener("click", () => seekBy(5));
+  // Back/forward buttons: press = one 5s jump, press and hold = keeps seeking
+  // exactly like holding the ← / → key (same seekVideoBy path as the keyboard).
+  const holdSeek = (btn, delta) => {
+    let delayT = null, repeatT = null, activeId = null;
+    const stop = () => {
+      clearTimeout(delayT);
+      clearInterval(repeatT);
+      delayT = repeatT = null;
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      const id = activeId;
+      activeId = null;
+      if (id !== null) { try { btn.releasePointerCapture(id); } catch {  } }
+    };
+    const step = () => {
+      if (!video.isConnected) { stop(); return; }
+      if (video.__wake) video.__wake();
+      seekVideoBy(video, delta);
+    };
+    btn.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || activeId !== null) return;
+      activeId = e.pointerId;
+      try { btn.setPointerCapture(e.pointerId); } catch {  }
+      window.addEventListener("pointerup", stop);
+      window.addEventListener("pointercancel", stop);
+      step();
+      delayT = setTimeout(() => {
+        delayT = null;
+        repeatT = setInterval(step, KEY_REPEAT_INTERVAL_MS);
+      }, KEY_REPEAT_DELAY_MS);
+    });
+    btn.addEventListener("lostpointercapture", stop);
+    btn.addEventListener("blur", stop);
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+    // A mouse/touch click was already handled on pointerdown. Enter/Space on the
+    // focused button produces a click with detail 0, which still seeks once.
+    btn.addEventListener("click", (e) => { if (e.detail === 0) seekVideoBy(video, delta); });
+  };
+  holdSeek($("vbBack"), -5);
+  holdSeek($("vbFwd"), 5);
   seek.addEventListener("input", () => {
     if (!(vidDuration(video) > 0)) return;
     scrubbing = true;

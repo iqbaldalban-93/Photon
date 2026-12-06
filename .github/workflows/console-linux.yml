@@ -1,0 +1,55 @@
+name: Console - Linux
+
+# Builds the Photon console (text menu) app for Linux only.
+# No Wails, Node or GTK needed: it is plain Go (same as ./build-console.sh).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: console-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Photon Console (Linux amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # so git describe can see tags
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          VERSION=$(git describe --tags --always --dirty)
+          mkdir -p bin
+          go build -tags console -trimpath -buildvcs=false \
+            -ldflags="-s -w -X main.version=${VERSION}" \
+            -o bin/Photon-Console ./cmd/photon-console
+
+      - name: Smoke test
+        run: ./bin/Photon-Console --version
+
+      # A plain zip upload drops the "executable" permission, so ship it in a tar.gz.
+      - name: Archive binary
+        run: tar -czf bin/Photon-Console-linux-amd64.tar.gz -C bin Photon-Console
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photon-console-linux-amd64
+          path: bin/Photon-Console-linux-amd64.tar.gz
+          if-no-files-found: error

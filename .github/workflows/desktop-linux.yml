@@ -1,0 +1,78 @@
+name: Desktop - Linux
+
+# Builds the Photon desktop app (Wails GUI) for Linux only.
+# Run it by hand from the Actions tab, or it runs on pushes to main/master and on v* tags.
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Also build AppImage, .deb, .rpm and Arch packages (same as ./build-linux.sh package)"
+        type: boolean
+        default: false
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Photon Desktop (Linux amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # GTK 3 + WebKitGTK 4.1 are what the README lists for Linux builds.
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libfuse2t64
+
+      # Same wails3 version that go.mod uses, so the CLI and the library match.
+      - name: Install Wails 3 CLI
+        run: |
+          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
+          echo "Installing wails3 ${WAILS_VERSION}"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build (binary only)
+        if: ${{ !inputs.package }}
+        run: wails3 task linux:build PRODUCTION=true
+
+      - name: Build (binary + AppImage, .deb, .rpm, Arch package)
+        if: ${{ inputs.package }}
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: wails3 task linux:package
+
+      # A plain zip upload drops the "executable" permission, so ship the binary in a tar.gz.
+      - name: Archive binary
+        run: tar -czf bin/Photon-linux-amd64.tar.gz -C bin Photon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photon-desktop-linux-amd64
+          path: |
+            bin/Photon-linux-amd64.tar.gz
+            bin/*.AppImage
+            bin/*.deb
+            bin/*.rpm
+            bin/*.pkg.tar.*
+          if-no-files-found: error

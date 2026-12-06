@@ -1,0 +1,63 @@
+name: Desktop - Windows
+
+# Builds the Photon desktop app (Wails GUI) for Windows only: Photon.exe and the NSIS installer.
+# Run it by hand from the Actions tab, or it runs on pushes to main/master and on v* tags.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Photon Desktop (Windows amd64)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # makensis builds the installer (same tool build-windows.bat expects).
+      - name: Install NSIS
+        run: |
+          choco install nsis -y --no-progress
+          echo "C:\\Program Files (x86)\\NSIS" >> "$GITHUB_PATH"
+
+      # Same wails3 version that go.mod uses, so the CLI and the library match.
+      - name: Install Wails 3 CLI
+        run: |
+          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
+          echo "Installing wails3 ${WAILS_VERSION}"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # Builds bin/Photon.exe and then the installer bin/Photon-amd64-installer.exe.
+      - name: Build
+        run: wails3 task windows:production
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photon-desktop-windows-amd64
+          path: |
+            bin/Photon.exe
+            bin/*-installer.exe
+          if-no-files-found: error

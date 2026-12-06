@@ -1,0 +1,49 @@
+name: Console - Windows
+
+# Builds the Photon console (text menu) app for Windows only: Photon-Console.exe.
+# It is pure Go (CGO off), so it is cross-compiled on a fast Linux runner,
+# the same result as running build-console.bat on Windows.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: console-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Photon Console (Windows amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # so git describe can see tags
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          VERSION=$(git describe --tags --always --dirty)
+          mkdir -p bin
+          go build -tags console -trimpath -buildvcs=false \
+            -ldflags="-s -w -X main.version=${VERSION}" \
+            -o bin/Photon-Console.exe ./cmd/photon-console
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photon-console-windows-amd64
+          path: bin/Photon-Console.exe
+          if-no-files-found: error
