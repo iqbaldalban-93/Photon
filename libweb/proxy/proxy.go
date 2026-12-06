@@ -353,8 +353,9 @@ type HLSProxy struct {
 }
 
 const (
-	prefetchDepth        = 4
-	segCacheMaxEntries   = 24
+	prefetchDepth        = 8
+	segCacheMaxEntries   = 48
+	segCacheMaxBytes     = 256 << 20 // total size of finished segments kept in memory
 	segCacheTTL          = 90 * time.Second
 	maxSegmentCacheBytes = 16 << 20
 )
@@ -408,7 +409,21 @@ func (hp *HLSProxy) evictLocked() {
 			delete(hp.cache, k)
 		}
 	}
-	for len(hp.cache) > segCacheMaxEntries {
+	// Total size of the segments that have finished downloading. e.data is only
+	// read after e.done is closed, so this does not race with fillEntry.
+	size := func(e *segEntry) int {
+		select {
+		case <-e.done:
+			return len(e.data)
+		default:
+			return 0
+		}
+	}
+	var total int
+	for _, e := range hp.cache {
+		total += size(e)
+	}
+	for len(hp.cache) > segCacheMaxEntries || total > segCacheMaxBytes {
 		var oldestK string
 		var oldestT time.Time
 		first := true
@@ -417,6 +432,10 @@ func (hp *HLSProxy) evictLocked() {
 				oldestK, oldestT, first = k, e.at, false
 			}
 		}
+		if first {
+			break
+		}
+		total -= size(hp.cache[oldestK])
 		delete(hp.cache, oldestK)
 	}
 }
@@ -582,6 +601,27 @@ func (hp *HLSProxy) SegmentHandler(w http.ResponseWriter, r *http.Request, upstr
 	// Playlist or media is decided from the body, never from the URL: Google's
 	// segment URLs can contain ".m3u8" in their path or query, and rewriting a
 	// binary segment line by line corrupts it (broken TS packets).
+	if rng := r.Header.Get("Range"); rng != "" {
+		// Byte-range playlists: serve the slice from the prefetched segment.
+		if e := hp.cacheGet(upstreamURL); e != nil {
+			select {
+			case <-e.done:
+			case <-r.Context().Done():
+				return
+			}
+			if e.err == nil {
+				ct := e.ct
+				if ct == "" {
+					ct = "application/octet-stream"
+				}
+				w.Header().Set("Content-Type", ct)
+				w.Header().Set("Cache-Control", "private, max-age=600")
+				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(e.data))
+				return
+			}
+			hp.dropEntry(upstreamURL, e)
+		}
+	}
 	if r.Header.Get("Range") == "" {
 		if e := hp.cacheGet(upstreamURL); e != nil {
 			hp.prefetchNext(upstreamURL)

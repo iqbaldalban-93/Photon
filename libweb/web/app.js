@@ -1749,35 +1749,56 @@ function viewerKeys(e) {
   if (e.key === "ArrowLeft" || e.key === "PageUp") stepViewer(-1);
 }
 
-// Arrow-key seeking: accumulate the target and commit at most one real seek
-// every SEEK_COMMIT_MS. Writing currentTime on every (auto-repeated) keydown
-// queues a seek per event; on HLS/transcoded video each one is slow, so the
-// player keeps jumping after the key is released.
-const SEEK_COMMIT_MS = 120;
+const SEEK_COMMIT_MS = 120;    // seek inside the buffer (cheap): at most one per 120 ms
+const SEEK_SETTLE_MS = 180;    // seek outside the buffer (network): wait for the keys to pause
+const SEEK_MAX_WAIT_MS = 700;  // ...but never wait longer than this while a key is held
 // Holding the back/forward buttons with the mouse imitates holding an arrow key:
 // one jump on press, then after KEY_REPEAT_DELAY_MS the jump repeats every
 // KEY_REPEAT_INTERVAL_MS (about 30 per second, a typical keyboard repeat rate).
 const KEY_REPEAT_DELAY_MS = 500;
 const KEY_REPEAT_INTERVAL_MS = 33;
+
+// Is t (seconds) inside something the video element has already buffered?
+function isBuffered(vid, t) {
+  const b = vid.buffered;
+  for (let i = 0; i < b.length; i++) {
+    if (t >= b.start(i) && t <= b.end(i) - 0.5) return true;
+  }
+  return false;
+}
+
+// Smart seeking: the target accumulates on every key press. If it lands inside
+// the buffer the seek is cheap and is committed right away (throttled). If it
+// lands outside, every commit would abort the segment download in progress and
+// start a new one, so the commit waits until the keys pause (SEEK_SETTLE_MS),
+// or at most SEEK_MAX_WAIT_MS while a key stays held.
 function seekVideoBy(vid, delta) {
   if (vid.__clearPending) vid.__clearPending();
   const now = Date.now();
-  if (now - (vid.__seekLastKey || 0) > 700) vid.__seekSum = 0;
+  if (now - (vid.__seekLastKey || 0) > 700) { vid.__seekSum = 0; vid.__seekFirst = 0; }
   vid.__seekLastKey = now;
+  if (!vid.__seekFirst) vid.__seekFirst = now;
   const max = vidDuration(vid) > 0 ? vidDuration(vid) : 1e9;
   const base = vid.__seekTarget != null ? vid.__seekTarget : vid.currentTime;
   vid.__seekTarget = Math.min(Math.max(0, base + delta), max);
   vid.__seekSum = (vid.__seekSum || 0) + delta;
   if (vid.__seekPreview) vid.__seekPreview(vid.__seekTarget);
-  showSeekFlash((vid.__seekSum > 0 ? "+" : "−") + Math.abs(vid.__seekSum) + "s");
-  if (vid.__seekTimer) return; // cooling down: the trailing commit picks this up
+  showSeekFlash((vid.__seekSum > 0 ? "+" : "\u2212") + Math.abs(vid.__seekSum) + "s");
+  if (vid.__hoverPrefetch) vid.__hoverPrefetch(vid.__seekTarget);
+
   const commit = () => {
+    vid.__seekTimer = null;
     const t = vid.__seekTarget;
     vid.__seekTarget = null;
+    vid.__seekFirst = 0;
+    vid.__seekLastCommit = Date.now();
     if (t != null) vid.currentTime = t;
   };
-  commit();
-  vid.__seekTimer = setTimeout(() => { vid.__seekTimer = null; commit(); }, SEEK_COMMIT_MS);
+  const delay = isBuffered(vid, vid.__seekTarget)
+    ? Math.max(0, SEEK_COMMIT_MS - (now - (vid.__seekLastCommit || 0)))
+    : Math.min(SEEK_SETTLE_MS, Math.max(0, SEEK_MAX_WAIT_MS - (now - vid.__seekFirst)));
+  clearTimeout(vid.__seekTimer);
+  vid.__seekTimer = setTimeout(commit, delay);
 }
 
 // Use the element's own duration; fall back to the playlist/library length only
@@ -2364,6 +2385,7 @@ function mountVideoPlayer(stage, it) {
     </div>`;
   const video = stage.querySelector("video");
   video.autoplay = true;
+  video.preload = "auto";
   video.__dur = it && it.durationMs > 0 ? it.durationMs / 1000 : 0;
   stage.style.position = "relative";
   try {
@@ -2557,6 +2579,7 @@ function mountVideoPlayer(stage, it) {
     tip.textContent = fmtT(f * vidDuration(video));
     tip.style.left = (f * r.width) + "px";
     tip.hidden = false;
+    if (video.__hoverPrefetch) video.__hoverPrefetch(f * vidDuration(video));
   });
   seek.addEventListener("pointerleave", () => { tip.hidden = true; });
 
@@ -2587,7 +2610,7 @@ function mountVideoPlayer(stage, it) {
   ["playing", "canplay", "seeked", "pause", "error", "ended", "emptied"].forEach(ev => video.addEventListener(ev, spinOff));
   spinOn();
 
-  // Stall watchdog: if playback sits in "waiting" for 12s with nothing to play,
+  // Stall watchdog: if playback sits in "waiting" for 5s with nothing to play,
   // nudge the loader (HLS) or re-request the file at the current position
   // (direct). After two tries, point the user at the H key (direct/HLS switch).
   let stallT = null, stallTries = 0, lastRecover = 0;
@@ -2614,7 +2637,7 @@ function mountVideoPlayer(stage, it) {
         }, { once: true });
       }
       stallArm();
-    }, 12000);
+    }, 5000);
   };
   ["waiting", "stalled"].forEach(ev => video.addEventListener(ev, stallArm));
   ["playing", "canplay", "seeked", "pause", "ended", "emptied", "error"].forEach(ev => video.addEventListener(ev, stallClear));
@@ -2853,9 +2876,11 @@ async function playHLS(stage, it) {
 
   if (window.Hls.isSupported()) {
     const hls = new window.Hls({
-      maxBufferLength: 60,
-      maxMaxBufferLength: 120,
-      backBufferLength: 60,
+      maxBufferLength: 90,
+      maxMaxBufferLength: 180,
+      maxBufferSize: 200 * 1000 * 1000, // default 60 MB caps the buffer on high-bitrate video
+      backBufferLength: 90,             // keeps more behind the playhead: going back is often instant
+      capLevelToPlayerSize: true,       // never decode bigger than the player is shown
       maxBufferHole: 0.5,
       nudgeMaxRetry: 6,
       enableWorker: true,
@@ -2865,6 +2890,36 @@ async function playHLS(stage, it) {
       abrBandWidthUpFactor: 0.8,
     });
     activeHls = hls;
+    // At 2x or faster, cap the automatic quality at 720p: less to download and
+    // decode per second of video. A quality picked by hand is not affected.
+    const applyRateCap = () => {
+      const lv = hls.levels || [];
+      let idx = -1;
+      lv.forEach((l, i) => { if (l.height <= 720 && (idx < 0 || l.height > lv[idx].height)) idx = i; });
+      hls.autoLevelCapping = video.playbackRate >= 2 ? idx : -1;
+    };
+    video.addEventListener("ratechange", applyRateCap);
+    hls.on(window.Hls.Events.MANIFEST_PARSED, applyRateCap);
+    // Warm up the segment under a target time (seek bar hover, held arrow keys):
+    // the request fills the browser cache and starts the server-side read-ahead.
+    let warmAc = null, warmT = null, warmUrl = "";
+    video.__hoverPrefetch = (t) => {
+      clearTimeout(warmT);
+      warmT = setTimeout(() => {
+        if (activeHls !== hls || isBuffered(video, t)) return;
+        const lv = hls.levels && hls.levels[hls.currentLevel >= 0 ? hls.currentLevel : 0];
+        const fr = lv && lv.details && lv.details.fragments;
+        if (!fr || !fr.length) return;
+        let f = null;
+        for (let i = 0; i < fr.length; i++) { if (fr[i].start <= t && t < fr[i].start + fr[i].duration) { f = fr[i]; break; } }
+        if (!f || !f.url || (f.byteRange && f.byteRange.length) || f.url === warmUrl) return;
+        warmUrl = f.url;
+        if (warmAc) warmAc.abort();
+        warmAc = new AbortController();
+        fetch(f.url, { signal: warmAc.signal, priority: "low" })
+          .then((r) => r.arrayBuffer()).catch(() => {});
+      }, 150);
+    };
     hls.loadSource(`/api/media/${encodeURIComponent(it.mediaKey)}/hls.m3u8`);
     hls.attachMedia(video);
     hls.on(window.Hls.Events.LEVEL_LOADED, (_, data) => {
