@@ -159,6 +159,36 @@ label.field span { display: block; font-size: 12.5px; color: var(--text-dim); ma
 .topbar .search input { padding-left: 36px; border-radius: 99px; background: var(--bg-2); }
 .topbar .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--text-faint); }
 .topbar .grow { display: none; }
+
+/* Search history dropdown under the search box */
+.shist {
+  position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 90;
+  background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 12px;
+  box-shadow: var(--shadow); padding: 6px; animation: fade .12s;
+  max-height: min(60vh, 420px); overflow-y: auto;
+}
+.shist[hidden] { display: none; }
+.shist-head { padding: 6px 10px 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-faint); }
+.shist-item {
+  display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 10px; min-height: 40px;
+  border-radius: 8px; cursor: pointer; font-size: 13.5px; color: var(--text);
+}
+.shist-item:hover, .shist-item.active { background: var(--bg-3); }
+.shist-ic { display: inline-flex; width: 16px; height: 16px; color: var(--text-faint); flex-shrink: 0; }
+.shist-term { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shist-del {
+  display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+  border: none; background: none; border-radius: 50%; color: var(--text-faint); cursor: pointer; flex-shrink: 0;
+}
+.shist-del:hover { background: var(--line-2); color: var(--text); }
+.shist-clear {
+  display: block; width: 100%; margin-top: 4px; padding: 9px 10px; min-height: 38px; border: none; background: none;
+  border-radius: 8px; color: var(--text-dim); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.shist-clear:hover { background: var(--bg-3); color: var(--text); }
+/* .topbar .search svg (the magnifier) must not apply to icons inside the dropdown */
+.topbar .search .shist svg { position: static; transform: none; width: 100%; height: 100%; color: inherit; }
+.topbar .search .shist .shist-del svg { width: 14px; height: 14px; }
 .userchip { display: flex; align-items: center; gap: 8px; color: var(--text-dim); font-size: 13px; min-width: 0; }
 .userchip > span { display: none; }
 .acctmenu-wrap { position: relative; min-width: 0; }

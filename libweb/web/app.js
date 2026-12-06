@@ -25,6 +25,113 @@ const $app = document.getElementById("app");
 const $toasts = document.getElementById("toasts");
 const $modalRoot = document.getElementById("modal-root");
 
+// ---- Search history ---------------------------------------------------------
+// Recent searches are remembered in this browser only (localStorage), newest first.
+const SEARCH_HISTORY_KEY = "gh_search_history";
+const SEARCH_HISTORY_MAX = 10;
+
+function loadSearchHistory() {
+  try {
+    const list = JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || "[]");
+    return Array.isArray(list)
+      ? list.filter(t => typeof t === "string" && t.trim()).slice(0, SEARCH_HISTORY_MAX)
+      : [];
+  } catch { return []; }
+}
+function saveSearchHistory(list) {
+  try { localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list)); } catch { }
+}
+function addSearchHistory(term) {
+  term = String(term || "").trim().slice(0, 100);
+  if (!term) return;
+  const key = term.toLowerCase();
+  const rest = loadSearchHistory().filter(t => t.toLowerCase() !== key);
+  saveSearchHistory([term, ...rest].slice(0, SEARCH_HISTORY_MAX));
+}
+function removeSearchHistory(term) {
+  const key = String(term || "").toLowerCase();
+  saveSearchHistory(loadSearchHistory().filter(t => t.toLowerCase() !== key));
+}
+function clearSearchHistory() {
+  try { localStorage.removeItem(SEARCH_HISTORY_KEY); } catch { }
+}
+
+// Shows the "Recent searches" dropdown under the search box.
+// runSearch() is called whenever a search should run right away (Enter or picking an entry).
+function attachSearchHistory(input, box, runSearch) {
+  let items = [];   // entries currently listed in the dropdown
+  let active = -1;  // row highlighted with the arrow keys (-1 = none)
+
+  const close = () => { box.hidden = true; active = -1; };
+  const commit = () => { addSearchHistory(input.value); runSearch(); };
+  const choose = (term) => { input.value = term; close(); commit(); };
+
+  function highlight(i) {
+    active = i;
+    box.querySelectorAll(".shist-item").forEach((el, n) => {
+      el.classList.toggle("active", n === i);
+      el.setAttribute("aria-selected", n === i ? "true" : "false");
+    });
+    box.querySelector(".shist-item.active")?.scrollIntoView({ block: "nearest" });
+  }
+
+  function render() {
+    const typed = input.value.trim().toLowerCase();
+    // Show entries that contain what is typed (all of them when the box is empty).
+    items = loadSearchHistory().filter(t => {
+      const low = t.toLowerCase();
+      return low !== typed && (!typed || low.includes(typed));
+    });
+    active = -1;
+    if (!items.length) { box.hidden = true; box.innerHTML = ""; return; }
+    box.innerHTML =
+      `<div class="shist-head">Recent searches</div>` +
+      items.map((t, i) =>
+        `<div class="shist-item" role="option" aria-selected="false" data-i="${i}">` +
+          `<span class="shist-ic">${ICONS.clock}</span>` +
+          `<span class="shist-term">${esc(t)}</span>` +
+          `<button type="button" class="shist-del" data-i="${i}" title="Remove from history" aria-label="Remove ${esc(t)} from history">${ICONS.x}</button>` +
+        `</div>`).join("") +
+      `<button type="button" class="shist-clear">Clear search history</button>`;
+    box.hidden = false;
+  }
+
+  input.addEventListener("focus", render);
+  input.addEventListener("click", () => { if (box.hidden) render(); });
+  input.addEventListener("input", render);
+  input.addEventListener("blur", close);
+  // "change" fires when the person finishes with the box (Enter, or clicking away after typing).
+  input.addEventListener("change", () => addSearchHistory(input.value));
+
+  input.addEventListener("keydown", (e) => {
+    const open = !box.hidden;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!open) { render(); if (box.hidden) return; }
+      e.preventDefault();
+      const n = items.length;
+      highlight(e.key === "ArrowDown" ? (active + 1) % n : (active <= 0 ? n - 1 : active - 1));
+    } else if (e.key === "Enter") {
+      if (open && active >= 0) { e.preventDefault(); choose(items[active]); return; }
+      close();
+      commit();
+    } else if (e.key === "Escape" && open) {
+      e.preventDefault();  // only close the list; a second Escape clears the box as usual
+      close();
+    }
+  });
+
+  // Keep the keyboard focus in the search box while the list is clicked.
+  box.addEventListener("mousedown", (e) => e.preventDefault());
+  box.addEventListener("click", (e) => {
+    const del = e.target.closest(".shist-del");
+    if (del) { removeSearchHistory(items[Number(del.dataset.i)]); render(); return; }
+    if (e.target.closest(".shist-clear")) { clearSearchHistory(); close(); return; }
+    const row = e.target.closest(".shist-item");
+    if (row) choose(items[Number(row.dataset.i)]);
+  });
+}
+// ---- End search history -----------------------------------------------------
+
 function h(html) {
   const t = document.createElement("template");
   t.innerHTML = html.trim();
@@ -372,7 +479,8 @@ function renderShell(content) {
         <button class="syncdot-m" id="syncDot" title="Library sync" aria-label="Library sync status"><span class="sync-dot"></span></button>
         <div class="search">
           ${ICONS.search}
-          <input type="search" id="q" placeholder="Search by filename…" enterkeyhint="search" autocomplete="off" spellcheck="false" value="${esc(S.q)}">
+          <input type="search" id="q" placeholder="Search by filename…" enterkeyhint="search" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-controls="qHistory" value="${esc(S.q)}">
+          <div class="shist" id="qHistory" role="listbox" aria-label="Recent searches" hidden></div>
         </div>
         <div class="grow"></div>
         <label class="sortsel" id="sortWrap" style="display:none">
@@ -438,16 +546,19 @@ function renderShell(content) {
 
   const qInput = shell.querySelector("#q");
   let qTimer;
+  const runSearch = () => {
+    clearTimeout(qTimer);
+    S.q = qInput.value.trim();
+    if (!S.duplicatesView && (S.route.view === "library" || S.route.view === "albums")) {
+      if (S.route.view === "albums" && S.route.arg) { loadItems(); }
+      else if (S.route.view === "library") { loadItems(); }
+    }
+  };
   qInput.addEventListener("input", () => {
     clearTimeout(qTimer);
-    qTimer = setTimeout(() => {
-      S.q = qInput.value.trim();
-      if (!S.duplicatesView && (S.route.view === "library" || S.route.view === "albums")) {
-        if (S.route.view === "albums" && S.route.arg) { loadItems(); }
-        else if (S.route.view === "library") { loadItems(); }
-      }
-    }, 300);
+    qTimer = setTimeout(runSearch, 300);
   });
+  attachSearchHistory(qInput, shell.querySelector("#qHistory"), runSearch);
 
   const showBrowseControls = ["library", "albums"].includes(S.route.view);
   shell.querySelector("#sortWrap").style.display = showBrowseControls ? "" : "none";

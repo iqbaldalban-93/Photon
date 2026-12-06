@@ -183,6 +183,7 @@ Turn it on in **Settings → Browser library**:
 What you can do in the browser:
 
 - Browse **All**, **Photos**, **Videos**, **Favorites**, **Archive**, **Trash** and each album, with search and sorting.
+- Search history: click the search box to see your recent searches (up to 10), pick one to run it again, remove one with its **×**, or choose **Clear search history**. It is kept in that browser only.
 - Play videos (streamed through Photon), download originals, and view thumbnails (cached on disk, 300 MB by default).
 - Favorite, archive, trash, restore, permanently delete and edit captions.
 - Create, rename and delete albums, and add or remove photos.
