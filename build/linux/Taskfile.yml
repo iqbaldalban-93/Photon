@@ -102,6 +102,8 @@ tasks:
     cmds:
       - mkdir -p {{.ROOT_DIR}}/build/linux/appimage
       - wails3 generate .desktop -name "{{.APP_NAME}}" -exec "{{.EXEC}}" -icon "{{.ICON}}" -outputfile {{.ROOT_DIR}}/build/linux/{{.APP_NAME}}.desktop -categories "{{.CATEGORIES}}"
+      # lets the panel match the window (WM_CLASS "Photon") to this launcher and its icon
+      - sed -i '/^\[Desktop Entry\]/a StartupWMClass={{.APP_NAME}}' {{.ROOT_DIR}}/build/linux/{{.APP_NAME}}.desktop
     vars:
       APP_NAME: '{{.APP_NAME}}'
       EXEC: '{{.APP_NAME}}'
