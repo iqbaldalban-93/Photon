@@ -16,6 +16,9 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+//go:embed build/appicon.png
+var appIcon []byte
+
 //go:embed build/trayicon.png
 var trayIcon []byte
 
@@ -65,7 +68,8 @@ func runGUI() {
 			Backdrop:                application.MacBackdropTranslucent,
 			TitleBar:                application.MacTitleBarHiddenInset,
 		},
-		URL: "/",
+		Linux: application.LinuxWindow{Icon: appIcon},
+		URL:   "/",
 	})
 
 	window.Show()
