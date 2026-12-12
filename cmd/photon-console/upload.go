@@ -27,7 +27,7 @@ func (a *app) uploadFlow(paths []string) {
 
 	if len(paths) == 0 {
 		picked, ok := a.u.PickPaths(tui.PickSpec{
-			Title:     "Choose what to upload",
+			Title:     "Step 1 of 2  ›  Choose what to upload",
 			Start:     a.startDir(),
 			Supported: a.c.supported,
 			DoneLabel: "next",
@@ -68,16 +68,16 @@ func (a *app) uploadFlow(paths []string) {
 		m := &tui.Menu{
 			Gutter: true,
 			Items: []tui.MenuItem{
-				{Label: "Start upload", Key: 's', Hint: "Send everything above to Google Photos."},
-				{Label: "Change destination album", Key: 'd', Hint: "No album, a new album or an existing one."},
-				{Label: "Toggle subfolders", Key: 'f', Hint: "Scan inside the folders you chose."},
-				{Label: "Choose different files", Key: 'c', Hint: "Go back to the file browser."},
+				{Label: "Start upload", Key: 's', Hint: "Send everything above to Google Photos. You can follow progress on the next screen."},
+				{Label: "Change album", Detail: a.destDetail(), Key: 'd', Hint: "No album, a new album or an existing one."},
+				{Label: "Include subfolders", Detail: yesNo(cfg.Recursive, "On", "Off"), Key: 'f', Hint: "Press Enter to switch. On: also upload files inside the folders you chose."},
+				{Label: "Change files", Key: 'c', Hint: "Go back to the file browser."},
 				{Label: "Cancel", Key: 'x', Hint: "Return to the main menu."},
 			},
-			Help: tui.Hints("↑↓", "move", "Enter", "select", "S", "start", "Esc", "back"),
+			Help: tui.Hints("S", "start upload", "↑↓", "move", "Enter", "select", "Esc", "cancel"),
 		}
 		m.Lines = intro
-		m.Title = "Review upload"
+		m.Title = "Step 2 of 2  ›  Check and start"
 		res := a.u.RunMenu(m)
 		if res.Cancelled {
 			return
