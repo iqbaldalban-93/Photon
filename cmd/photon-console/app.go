@@ -141,24 +141,43 @@ func (a *app) mainMenu() {
 			libDetail = tui.Green("● ") + ls.URLs[0]
 		}
 
+		type entry struct {
+			item tui.MenuItem
+			run  func() (quit bool)
+		}
+		open := func(f func()) func() bool { return func() bool { f(); return false } }
+		quit := func() bool { return a.confirmQuit() }
+		head := func(s string) entry { return entry{item: tui.MenuItem{Label: s, Heading: true}} }
+		entries := []entry{
+			head("Upload"),
+			{tui.MenuItem{Label: "Upload photos & videos", Detail: uploadDetail, Key: '1', Hint: "Step by step: choose files or folders, check the summary, start."}, open(func() { a.uploadFlow(nil) })},
+			{tui.MenuItem{Label: "See progress", Detail: activityDetail, Key: '2', Hint: "Live progress, speed, ETA and results. Pause, cancel or retry failed files here."}, open(a.activity)},
+			head("Set up"),
+			{tui.MenuItem{Label: "Google accounts", Detail: accDetail, Key: '3', Hint: "Add, switch or remove the Google accounts Photon uploads with."}, open(a.accountsMenu)},
+			{tui.MenuItem{Label: "Album for uploads", Detail: a.destDetail(), Key: '4', Hint: "Where uploads go: your library only, a new album, or an existing album."}, open(a.chooseDestination)},
+			{tui.MenuItem{Label: "Settings", Detail: "Threads, quality, dates, proxy…", Key: '5', Hint: "Upload threads, quality, dates, proxy and how this console looks."}, open(a.settingsMenu)},
+			head("Automatic"),
+			{tui.MenuItem{Label: "Watch folders", Detail: watchDetail, Key: '6', Hint: "Upload new files automatically as they appear in a folder."}, open(a.watchedMenu)},
+			{tui.MenuItem{Label: "Copy between accounts", Detail: syncDetail, Key: '7', Hint: "Copy every file of one account to one or more other accounts."}, open(a.syncMenu)},
+			{tui.MenuItem{Label: "Browser library", Detail: libDetail, Key: '8', Hint: "Browse and upload to your library from any web browser on your network."}, open(a.libraryMenu)},
+			head("More"),
+			{tui.MenuItem{Label: "Help & keys", Key: '?', Hint: "Quick start, keyboard shortcuts, supported file types and where your data lives."}, open(a.help)},
+			{tui.MenuItem{Label: "Quit", Key: 'q', Hint: "Close Photon Console."}, quit},
+		}
+		items := make([]tui.MenuItem, len(entries))
+		for i, e := range entries {
+			items[i] = e.item
+		}
 		m := &tui.Menu{
 			Banner: true,
 			Gutter: true,
 			Cursor: cursor,
 			Status: status,
-			Items: []tui.MenuItem{
-				{Label: "Upload photos & videos", Detail: uploadDetail, Key: '1', Hint: "Browse this computer, tick files or folders and send them to Google Photos."},
-				{Label: "Activity", Detail: activityDetail, Key: '2', Hint: "Live progress of uploads: speed, ETA, per-thread status and results."},
-				{Label: "Destination album", Detail: a.destDetail(), Key: '3', Hint: "Where uploads go: your library only, a new album, or an existing album."},
-				{Label: "Accounts", Detail: accDetail, Key: '4', Hint: "Add, switch or remove the Google accounts Photon uploads with."},
-				{Label: "Watched folders", Detail: watchDetail, Key: '5', Hint: "Upload new files automatically as they appear in a folder."},
-				{Label: "Account sync", Detail: syncDetail, Key: '6', Hint: "Copy every file of one account to one or more other accounts."},
-				{Label: "Browser library", Detail: libDetail, Key: '7', Hint: "Browse and upload to your library from any web browser on your network."},
-				{Label: "Settings", Detail: "Threads, quality, dates, proxy…", Key: '8', Hint: "Everything that used to live on the Settings tab."},
-				{Label: "Help & about", Key: '9', Hint: "Keyboard shortcuts, supported file types and where your data lives."},
-				{Label: "Quit", Key: 'q', Hint: "Close Photon Console."},
-			},
-			Help: tui.Hints("↑↓", "move", "Enter", "open", "1-9", "jump", "Q", "quit"),
+			Items:  items,
+			Help:   tui.Hints("↑↓", "move", "Enter", "open", "1-8", "jump", "?", "help", "Q", "quit"),
+		}
+		if len(accounts) == 0 {
+			m.Intro = []string{"Start here: add a Google account (3), then choose Upload (1)."}
 		}
 		res := a.u.RunMenu(m)
 		cursor = max(res.Index, 0)
@@ -170,29 +189,8 @@ func (a *app) mainMenu() {
 			}
 			continue
 		}
-		switch res.Index {
-		case 0:
-			a.uploadFlow(nil)
-		case 1:
-			a.activity()
-		case 2:
-			a.chooseDestination()
-		case 3:
-			a.accountsMenu()
-		case 4:
-			a.watchedMenu()
-		case 5:
-			a.syncMenu()
-		case 6:
-			a.libraryMenu()
-		case 7:
-			a.settingsMenu()
-		case 8:
-			a.help()
-		case 9:
-			if a.confirmQuit() {
-				return
-			}
+		if entries[res.Index].run() {
+			return
 		}
 	}
 }
