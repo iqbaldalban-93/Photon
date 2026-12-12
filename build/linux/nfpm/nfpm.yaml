@@ -20,7 +20,7 @@ contents:
   - src: "./bin/Photon"
     dst: "/usr/local/bin/Photon"
   - src: "./build/appicon.png"
-    dst: "/usr/share/icons/hicolor/128x128/apps/Photon.png"
+    dst: "/usr/share/icons/hicolor/128x128/apps/appicon.png"
   - src: "./build/linux/Photon.desktop"
     dst: "/usr/share/applications/Photon.desktop"
 
