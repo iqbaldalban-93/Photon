@@ -77,6 +77,8 @@ func runGUI() {
 
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		if !backend.CurrentConfig().CloseToTray {
+			// The hidden tray flyout is also a window, so Wails never sees "last window closed" (Linux/Windows).
+			wailsApp.Quit()
 			return
 		}
 		event.Cancel()
