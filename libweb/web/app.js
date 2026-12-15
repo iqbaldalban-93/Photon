@@ -3070,18 +3070,22 @@ async function playHLS(stage, it) {
       qb.id = "vbQual";
       qb.title = "Quality";
       spd.before(qb);
+      // Google's renditions have odd heights (472, 358, 238); show the standard name.
+      // Short side, so portrait videos get the same names as landscape.
+      const std = (h) => [144, 240, 360, 480, 720, 1080, 1440, 2160].reduce((a, b) => Math.abs(b - h) < Math.abs(a - h) ? b : a);
+      const qn = (l) => std(Math.min(l.width || l.height, l.height));
       let pick = -1;
       try {
         const sq = localStorage.getItem("gh_q");
         if (sq && sq !== "auto") {
-          const i = lv.findIndex(l => l.height === Number(sq));
+          const i = lv.findIndex(l => qn(l) === std(Number(sq)));
           if (i >= 0) { pick = i; hls.currentLevel = i; }
         }
       } catch {  }
       const label = () => {
-        if (pick >= 0) return lv[pick].height + "p";
+        if (pick >= 0) return qn(lv[pick]) + "p";
         const c = lv[hls.currentLevel];
-        return c ? "Auto " + c.height + "p" : "Auto";
+        return c ? "Auto " + qn(c) + "p" : "Auto";
       };
       const order = () => [-1].concat(lv.map((_, i) => i).sort((a, b) => lv[b].height - lv[a].height));
       const refresh = () => { qb.textContent = label(); };
@@ -3107,12 +3111,12 @@ async function playHLS(stage, it) {
         items.forEach((idx) => {
           const item = document.createElement("button");
           item.className = "vqitem" + (idx === pick ? " on" : "");
-          const cur = idx < 0 && lv[hls.currentLevel] ? " (" + lv[hls.currentLevel].height + "p)" : "";
-          item.textContent = (idx < 0 ? "Auto" : lv[idx].height + "p") + cur;
+          const cur = idx < 0 && lv[hls.currentLevel] ? " (" + qn(lv[hls.currentLevel]) + "p)" : "";
+          item.textContent = (idx < 0 ? "Auto" : qn(lv[idx]) + "p") + cur;
           item.addEventListener("click", () => {
             pick = idx;
             hls.currentLevel = idx;
-            try { localStorage.setItem("gh_q", idx < 0 ? "auto" : String(lv[idx].height)); } catch {  }
+            try { localStorage.setItem("gh_q", idx < 0 ? "auto" : String(qn(lv[idx]))); } catch {  }
             refresh();
             close();
           });
