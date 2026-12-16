@@ -2246,4 +2246,1263 @@ function drawViewer() {
       <button class="btn small close" id="close" title="Close (Esc)" aria-label="Close viewer"><span class="close-txt">✕ Close</span></button>
     </div>
     <div class="viewer-body">
-      <div class="viewer-s
+      <div class="viewer-stage">
+        ${canPrev ? `<button class="vnav l" id="vPrev" title="Previous (←)" aria-label="Previous">${ICONS.left}</button>` : ""}
+        <div id="stage" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center">
+          <div class="spinner"></div>
+        </div>
+        ${canNext ? `<button class="vnav r" id="vNext" title="Next (→)" aria-label="Next">${ICONS.right}</button>` : ""}
+      </div>
+      ${plOpen ? buildPlaylistHTML(v, it) : ""}
+    </div>
+  </div>`);
+  document.body.appendChild(el);
+
+  const stage = el.querySelector("#stage");
+  if (isVideo) startVideo(stage, it);
+  else {
+    const img = new Image();
+    img.className = "viewer-img";
+    img.src = thumbURL(it, 1600, false);
+    img.onload = () => { stage.innerHTML = ""; stage.appendChild(img); };
+    img.onerror = () => { stage.innerHTML = `<div class="muted">Preview unavailable — try downloading.</div>`; };
+  }
+
+  wireViewerGestures(el, isVideo);
+
+  el.querySelector("#close").addEventListener("click", closeViewer);
+  el.querySelector("#vPrev")?.addEventListener("click", () => stepViewer(-1));
+  el.querySelector("#vNext")?.addEventListener("click", () => stepViewer(1));
+  el.querySelector("#plToggle")?.addEventListener("click", () => {
+    if (document.getElementById("vplaylist")) hidePlaylist();
+    else showPlaylist();
+  });
+  wirePlaylist(el);
+  if (plOpen) mountPlaylist(v);
+  renderViewerAlbumBar(it);
+  el.querySelector("#wToggle")?.addEventListener("click", () => setWatched(it, !it.watched, true));
+  el.querySelector("#addAl").addEventListener("click", () => {
+    addToAlbumModal([it.mediaKey], { inViewer: true });
+  });
+  el.querySelector("#rmAl")?.addEventListener("click", () => {
+    confirmModal("Remove from album?", "This item will be removed from the current album. It stays in your Google Photos library.", async () => {
+      try {
+        const albumKey = S.route.arg;
+        await api(`/api/albums/${encodeURIComponent(albumKey)}/remove`, { json: { mediaKeys: [it.mediaKey] } });
+        toast("Removed from album", "ok");
+        const i = S.items.findIndex(x => x.mediaKey === it.mediaKey);
+        if (i >= 0) S.items.splice(i, 1);
+        S.total = Math.max(0, S.total - 1);
+        S.offset = Math.min(S.offset, S.items.length);
+        closeViewer();
+        if (S.gridEl) drawGrid(0);
+        else afterMutation();
+      } catch (err) { toast(err.message, "err"); }
+    });
+  });
+  el.querySelector("#dl").addEventListener("click", () => {
+    window.open(`/api/media/${encodeURIComponent(it.mediaKey)}/download?variant=original`, "_blank");
+  });
+  const favBtn = el.querySelector("#fav");
+  favBtn.addEventListener("click", async () => {
+    try {
+      const nf = !it.isFavorite;
+      await api(`/api/media/${encodeURIComponent(it.mediaKey)}/favorite`, { json: { favorite: nf } });
+      it.isFavorite = nf;
+      favBtn.style.color = nf ? "var(--star)" : "var(--text-dim)";
+      toast(nf ? "Added to favorites" : "Removed from favorites", "ok");
+    } catch (err) { toast(err.message, "err"); }
+  });
+  el.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t === el || t.classList?.contains("viewer-stage") || t.id === "stage") closeViewer();
+  });
+}
+
+function buildPlaylistHTML(v, current) {
+  return `
+  <aside class="playlist" id="vplaylist">
+    <div class="pl-head">
+      <b>Playlist</b><span>${v.vlist.length} video${v.vlist.length === 1 ? "" : "s"}</span>
+      <button class="btn icon ghost small" id="plHide" title="Hide playlist">${ICONS.x}</button>
+    </div>
+    <div class="pl-body" id="plBody"></div>
+  </aside>`;
+}
+
+const PL_MIN = 60;
+const PL_BUF = 6;
+
+function playlistRowsHTML(v, from, to) {
+  let out = "";
+  for (let p = from; p < to; p++) {
+    const e = v.vlist[p];
+    out += `
+    <div class="pl-item ${e.i === v.idx ? "active" : ""}" data-i="${e.i}">
+      <span class="pl-num">${p + 1}.</span>
+      <span class="pl-name" title="${esc(e.x.fileName)}">${esc(e.x.fileName)}</span>
+      <span class="pl-dur">${e.x.durationMs ? fmtDur(e.x.durationMs) : "—"}</span>
+    </div>`;
+  }
+  return out;
+}
+
+function mountPlaylist(v) {
+  const body = document.getElementById("plBody");
+  if (!body) return;
+  const n = v.vlist.length;
+  if (n <= PL_MIN) {
+    body.innerHTML = playlistRowsHTML(v, 0, n);
+    S.plv = null;
+    body.querySelector(".pl-item.active")?.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  body.innerHTML = `<div class="pl-spacer" id="plSpT" style="height:0"></div><div id="plWin"></div><div class="pl-spacer" id="plSpB" style="height:0"></div>`;
+  const win = document.getElementById("plWin");
+  win.innerHTML = playlistRowsHTML(v, 0, 2);
+  const probe = win.firstElementChild;
+  const rowH = probe && probe.offsetHeight > 10 ? probe.offsetHeight : 40;
+  S.plv = { v, body, win, spT: document.getElementById("plSpT"), spB: document.getElementById("plSpB"), rowH, first: -1, last: -1 };
+  plRenderWindow();
+  plEnsureActive(true);
+  let tick = false;
+  body.addEventListener("scroll", () => {
+    if (tick) return;
+    tick = true;
+    requestAnimationFrame(() => {
+      tick = false;
+      if (S.plv && S.plv.body === body && body.isConnected) plRenderWindow();
+    });
+  }, { passive: true });
+}
+
+function plRenderWindow() {
+  const pv = S.plv;
+  if (!pv || !pv.body.isConnected) return;
+  const v = pv.v, n = v.vlist.length, rowH = pv.rowH;
+  const vis = Math.ceil(pv.body.clientHeight / rowH) + 1;
+  const firstRow = Math.max(0, Math.min(Math.floor(pv.body.scrollTop / rowH) - PL_BUF, n - 1));
+  const lastRow = Math.min(n - 1, firstRow + vis + PL_BUF);
+  const first = firstRow, last = lastRow + 1;
+  if (first === pv.first && last === pv.last) return;
+  pv.first = first; pv.last = last;
+  pv.spT.style.height = (first * rowH) + "px";
+  pv.spB.style.height = Math.max(0, (n - last) * rowH) + "px";
+  pv.win.innerHTML = playlistRowsHTML(v, first, last);
+}
+
+function plEnsureActive(center) {
+  const pv = S.plv;
+  if (!pv) return;
+  const pos = pv.v.vlist.findIndex(e => e.i === pv.v.idx);
+  if (pos < 0) return;
+  const target = pos * pv.rowH;
+  const b = pv.body;
+  if (center || target < b.scrollTop + b.clientHeight * 0.15 || target > b.scrollTop + b.clientHeight * 0.85) {
+    b.scrollTop = Math.max(0, target - b.clientHeight / 2 + pv.rowH / 2);
+  }
+}
+
+let gvResizeT = 0;
+window.addEventListener("resize", () => {
+  clearTimeout(gvResizeT);
+  gvResizeT = setTimeout(() => {
+    if (S.gv && S.gridEl?.isConnected && !S.duplicatesView && S.items.length > GV_MIN) {
+      Object.assign(S.gv, gvMeasure(S.gridEl));
+      S.gv.first = -1; S.gv.last = -1;
+      gvRenderWindow(S.gridEl);
+    }
+    if (S.plv && S.plv.body.isConnected) {
+      S.plv.win.innerHTML = playlistRowsHTML(S.plv.v, 0, 1);
+      const probe = S.plv.win.firstElementChild;
+      if (probe && probe.offsetHeight > 10) S.plv.rowH = probe.offsetHeight;
+      S.plv.first = -1; S.plv.last = -1;
+      plRenderWindow();
+      plEnsureActive(true);
+    }
+  }, 160);
+});
+
+const WATCHED_FRACTION = 0.02;
+
+async function setWatched(it, watched, manual = false) {
+  if (!it || it.type !== "video" || !!it.watched === watched) return;
+  const apply = (v) => {
+    it.watched = v;
+    for (const x of S.items) if (x.mediaKey === it.mediaKey) x.watched = v;
+    const tile = S.gridEl && [...S.gridEl.querySelectorAll(".tile")].find(t => t.dataset.key === it.mediaKey);
+    if (tile) tile.classList.toggle("is-watched", v);
+    const btn = document.getElementById("wToggle");
+    if (btn && S.viewer && S.viewer.list[S.viewer.idx] === it) {
+      btn.innerHTML = v ? ICONS.eye : ICONS.eyeoff;
+      btn.title = v ? "Watched: click to mark unwatched" : "Unwatched: click to mark watched";
+      btn.style.color = v ? "var(--text)" : "var(--text-dim)";
+    }
+  };
+  apply(watched);
+  const video = document.querySelector("#viewer video");
+  if (!watched && manual && video && video.__watch) video.__watch.suppressed = true;
+  try {
+    const r = await api("/api/media/watched", { json: { keys: [it.mediaKey], watched } });
+    if (r && r.counts && S.state) { S.state.counts = r.counts; updateCountBadges(); }
+    S.watchedDirty = true;
+    if (manual) toast(watched ? "Marked as watched" : "Marked as unwatched", "ok", 1800);
+  } catch (e) {
+    apply(!watched);
+    if (manual) toast(e.message, "err");
+    throw e;
+  }
+}
+
+function trackWatched(video, it) {
+  const w = video.__watch = { started: false, suppressed: false, retryAt: 0 };
+  const duration = () => (vidDuration(video) > 0)
+    ? vidDuration(video) : (it.durationMs ? it.durationMs / 1000 : 0);
+  const check = () => {
+    if (it.watched || w.suppressed || !w.started) return;
+    const dur = duration();
+    if (dur > 0 && video.currentTime >= dur * WATCHED_FRACTION && Date.now() >= w.retryAt) {
+      setWatched(it, true).catch(() => { w.retryAt = Date.now() + 10000; });
+    }
+  };
+  video.addEventListener("playing", () => { w.started = true; check(); });
+  video.addEventListener("timeupdate", check);
+  video.addEventListener("seeked", check);
+  video.addEventListener("seeking", () => { w.suppressed = false; });
+}
+
+function mountVideoPlayer(stage, it) {
+  stage.style.display = "flex";
+  stage.style.flexDirection = "column";
+  stage.style.alignItems = "stretch";
+  stage.style.justifyContent = "stretch";
+  stage.innerHTML = `
+    <video playsinline></video>
+    <div class="vspin" id="vbSpin" hidden><i></i></div>
+    <div class="vbar">
+      <button class="vbtn" id="vbBack" title="Back 5s (←)">${ICONS.back5}</button>
+      <button class="vbtn" id="vbPlay" title="Play/Pause (Space)">${ICONS.pause}</button>
+      <button class="vbtn" id="vbFwd" title="Forward 5s (→)">${ICONS.fwd5}</button>
+      <span class="vtime" id="vbCur">0:00</span>
+      <div class="vseekwrap">
+        <input type="range" id="vbSeek" min="0" max="1000" value="0" title="Seek (← → 5s, J/L 10s, 0–9 jump)">
+        <div class="vtip" id="vbTip" hidden></div>
+      </div>
+      <span class="vtime" id="vbDur">—</span>
+      <button class="vbtn vspeed" id="vbSpeed" title="Playback speed (&lt; &gt;)">1×</button>
+      <button class="vbtn" id="vbMute" title="Mute">${ICONS.vol}</button>
+      <input type="range" id="vbVol" class="vvol" min="0" max="1" step="0.01" value="1" title="Volume">
+      <button class="vbtn" id="vbFs" title="Fullscreen (double-click video)">${ICONS.fs}</button>
+    </div>`;
+  const video = stage.querySelector("video");
+  video.autoplay = true;
+  video.preload = "auto";
+  video.__dur = it && it.durationMs > 0 ? it.durationMs / 1000 : 0;
+  stage.style.position = "relative";
+  try {
+    const sv = JSON.parse(localStorage.getItem("gh_vol") || "null");
+    if (sv && typeof sv.v === "number") { video.volume = Math.min(1, Math.max(0, sv.v)); video.muted = !!sv.m; }
+    const sr = parseFloat(localStorage.getItem("gh_rate"));
+    if (sr > 0 && sr <= 4) video.defaultPlaybackRate = video.playbackRate = sr;
+  } catch {  }
+  if (it && it.type === "video") trackWatched(video, it);
+  if (!matchMedia("(hover: none)").matches) {
+    let clickTimer = null;
+    let downX = 0, downY = 0;
+    video.addEventListener("pointerdown", (e) => { downX = e.clientX; downY = e.clientY; });
+    video.addEventListener("click", (e) => {
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // a drag, not a click
+      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; return; }
+      clickTimer = setTimeout(() => {
+        clickTimer = null;
+        if (video.paused) video.play().catch(() => {}); else video.pause();
+      }, 240);
+    });
+    video.addEventListener("dblclick", () => {
+      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+      toggleVideoFS(stage);
+    });
+  } else {
+    video.addEventListener("dblclick", () => toggleVideoFS(stage));
+  }
+  video.addEventListener("ended", () => {
+    if (S.viewer) stepViewer(1);
+  });
+
+  const $ = id => stage.querySelector("#" + id);
+  const seek = $("vbSeek"), cur = $("vbCur"), dur = $("vbDur");
+  const playBtn = $("vbPlay"), muteBtn = $("vbMute"), vol = $("vbVol"), fsBtn = $("vbFs");
+
+  const fmtT = sec => (isFinite(sec) && sec >= 0 ? fmtDur(Math.round(sec * 1000)) : "—");
+
+  const setPlayIcon = () => { playBtn.innerHTML = video.paused ? ICONS.video : ICONS.pause; };
+  const setMuteIcon = () => {
+    muteBtn.innerHTML = video.muted || video.volume === 0 ? ICONS.mute : ICONS.vol;
+    vol.value = video.muted ? 0 : video.volume;
+  };
+
+  video.addEventListener("play", setPlayIcon);
+  video.addEventListener("pause", setPlayIcon);
+  video.addEventListener("volumechange", () => {
+    setMuteIcon();
+    try { localStorage.setItem("gh_vol", JSON.stringify({ v: video.volume, m: video.muted })); } catch {  }
+  });
+  setPlayIcon();
+  setMuteIcon();
+
+  let scrubbing = false;
+  let held = false;
+  const scrubTarget = () => (seek.value / 1000) * vidDuration(video);
+  let pending = null;
+  video.__clearPending = () => { pending = null; };
+  video.__seekPreview = (t) => {
+    cur.textContent = fmtT(t);
+    if (vidDuration(video) > 0 && !scrubbing) seek.value = Math.round((t / vidDuration(video)) * 1000);
+  };
+  const syncTime = () => {
+    const known = vidDuration(video) > 0;
+    if (pending) {
+      const age = Date.now() - pending.at;
+      if (Math.abs(video.currentTime - pending.t) < 3 && !video.seeking) pending = null;
+      else if (age > 20000) pending = null;
+      else if (!video.seeking && age > 1500 && pending.tries < 3) {
+        pending.tries++; pending.at = Date.now();
+        video.currentTime = pending.t;
+      }
+    }
+    cur.textContent = fmtT(pending ? pending.t : video.currentTime);
+    if (known) {
+      dur.textContent = fmtT(vidDuration(video));
+      if (pending) { if (!scrubbing) seek.value = Math.round((pending.t / vidDuration(video)) * 1000); }
+      else if (!scrubbing && !video.seeking) seek.value = Math.round((video.currentTime / vidDuration(video)) * 1000);
+    }
+  };
+  const endScrub = () => {
+    held = false;
+    if (!scrubbing) return;
+    scrubbing = false;
+    if (vidDuration(video) > 0) {
+      const t = Math.min(scrubTarget(), vidDuration(video));
+      cur.textContent = fmtT(t);
+      pending = { t, at: Date.now(), tries: 0 };
+      video.currentTime = t;
+    }
+  };
+  video.addEventListener("timeupdate", syncTime);
+  video.addEventListener("durationchange", syncTime);
+  video.addEventListener("loadedmetadata", syncTime);
+  video.addEventListener("seeked", () => {
+    if (!held) scrubbing = false;
+    if (pending && pending.tries >= 1 && Math.abs(video.currentTime - pending.t) >= 3) {
+      pending = null;
+      showSeekFlash("Couldn't seek there");
+    }
+    syncTime();
+  });
+
+  playBtn.addEventListener("click", () => {
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  });
+  // Back/forward buttons: press = one 5s jump, press and hold = keeps seeking
+  // exactly like holding the ← / → key (same seekVideoBy path as the keyboard).
+  const holdSeek = (btn, delta) => {
+    let delayT = null, repeatT = null, activeId = null;
+    const stop = () => {
+      clearTimeout(delayT);
+      clearInterval(repeatT);
+      delayT = repeatT = null;
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      const id = activeId;
+      activeId = null;
+      if (id !== null) { try { btn.releasePointerCapture(id); } catch {  } }
+    };
+    const step = () => {
+      if (!video.isConnected) { stop(); return; }
+      if (video.__wake) video.__wake();
+      seekVideoBy(video, delta);
+    };
+    btn.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || activeId !== null) return;
+      activeId = e.pointerId;
+      try { btn.setPointerCapture(e.pointerId); } catch {  }
+      window.addEventListener("pointerup", stop);
+      window.addEventListener("pointercancel", stop);
+      step();
+      delayT = setTimeout(() => {
+        delayT = null;
+        repeatT = setInterval(step, KEY_REPEAT_INTERVAL_MS);
+      }, KEY_REPEAT_DELAY_MS);
+    });
+    btn.addEventListener("lostpointercapture", stop);
+    btn.addEventListener("blur", stop);
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+    // A mouse/touch click was already handled on pointerdown. Enter/Space on the
+    // focused button produces a click with detail 0, which still seeks once.
+    btn.addEventListener("click", (e) => { if (e.detail === 0) seekVideoBy(video, delta); });
+  };
+  holdSeek($("vbBack"), -5);
+  holdSeek($("vbFwd"), 5);
+  seek.addEventListener("input", () => {
+    if (!(vidDuration(video) > 0)) return;
+    scrubbing = true;
+    cur.textContent = fmtT(scrubTarget());
+  });
+  seek.addEventListener("pointerdown", () => { held = true; scrubbing = true; });
+  window.addEventListener("pointerup", () => { if (held) endScrub(); });
+  window.addEventListener("pointercancel", () => { if (held) endScrub(); });
+  seek.addEventListener("change", endScrub);
+  seek.addEventListener("pointerup", endScrub);
+  seek.addEventListener("keyup", endScrub);
+  muteBtn.addEventListener("click", () => { video.muted = !video.muted; });
+  vol.addEventListener("input", () => {
+    video.volume = parseFloat(vol.value);
+    video.muted = video.volume === 0;
+  });
+  fsBtn.addEventListener("click", () => toggleVideoFS(stage));
+  stage.querySelectorAll(".vbar button").forEach(b =>
+    b.addEventListener("click", () => b.blur()));
+
+  // seek bar: played + buffered fill, hover time
+  const paint = () => {
+    const d = vidDuration(video), known = isFinite(d) && d > 0;
+    seek.style.setProperty("--pos", (seek.value / 10) + "%");
+    let buf = 0;
+    if (known) {
+      const t = video.currentTime, b = video.buffered;
+      for (let i = 0; i < b.length; i++) {
+        if (t >= b.start(i) - 0.25 && t <= b.end(i) + 0.25) { buf = b.end(i); break; }
+      }
+    }
+    seek.style.setProperty("--buf", (known ? Math.min(100, (buf / d) * 100) : 0) + "%");
+  };
+  ["timeupdate", "progress", "seeked", "durationchange", "loadedmetadata"].forEach(ev => video.addEventListener(ev, paint));
+  seek.addEventListener("input", paint);
+  const prevPreview = video.__seekPreview;
+  video.__seekPreview = (t) => { prevPreview(t); paint(); };
+  paint();
+  const tip = $("vbTip");
+  seek.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch" || !(vidDuration(video) > 0)) return;
+    const r = seek.getBoundingClientRect();
+    const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    tip.textContent = fmtT(f * vidDuration(video));
+    tip.style.left = (f * r.width) + "px";
+    tip.hidden = false;
+    if (video.__hoverPrefetch) video.__hoverPrefetch(f * vidDuration(video));
+  });
+  seek.addEventListener("pointerleave", () => { tip.hidden = true; });
+
+  // playback speed
+  const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  const speedBtn = $("vbSpeed");
+  const showRate = () => { speedBtn.textContent = (+video.playbackRate.toFixed(2)) + "×"; };
+  video.__rate = (dir) => {
+    let i = SPEEDS.findIndex(x => Math.abs(x - video.playbackRate) < 0.01);
+    if (i < 0) i = 2;
+    i = dir === 0 ? (i + 1) % SPEEDS.length : Math.min(SPEEDS.length - 1, Math.max(0, i + dir));
+    video.playbackRate = SPEEDS[i];
+    showSeekFlash(SPEEDS[i] + "×");
+  };
+  video.addEventListener("ratechange", () => {
+    showRate();
+    try { localStorage.setItem("gh_rate", String(video.playbackRate)); } catch {  }
+  });
+  speedBtn.addEventListener("click", () => video.__rate(0));
+  showRate();
+
+  // buffering spinner (delayed so quick seeks don't flicker)
+  const spin = $("vbSpin");
+  let spinT = null;
+  const spinOn = () => { if (!spinT) spinT = setTimeout(() => { spin.hidden = false; }, 300); };
+  const spinOff = () => { clearTimeout(spinT); spinT = null; spin.hidden = true; };
+  ["waiting", "seeking", "stalled"].forEach(ev => video.addEventListener(ev, spinOn));
+  ["playing", "canplay", "seeked", "pause", "error", "ended", "emptied"].forEach(ev => video.addEventListener(ev, spinOff));
+  spinOn();
+
+  // Stall watchdog: if playback sits in "waiting" for 5s with nothing to play,
+  // nudge the loader (HLS) or re-request the file at the current position
+  // (direct). After two tries, point the user at the H key (direct/HLS switch).
+  let stallT = null, stallTries = 0, lastRecover = 0;
+  const stallClear = () => { clearTimeout(stallT); stallT = null; };
+  const stallArm = () => {
+    if (stallT || video.paused || video.ended) return;
+    stallT = setTimeout(() => {
+      stallT = null;
+      if (!video.isConnected || video.paused || video.ended || video.readyState >= 3) return;
+      if (Date.now() - lastRecover > 60000) stallTries = 0;
+      if (stallTries >= 2) {
+        toast("Playback keeps stalling. Press H to try the other stream type.", "err", 5000);
+        return;
+      }
+      stallTries++; lastRecover = Date.now();
+      const t = video.currentTime;
+      if (video.__mode === "hls" && activeHls) {
+        activeHls.startLoad(t);
+      } else if (video.__mode === "direct" && video.currentSrc) {
+        video.src = video.currentSrc;
+        video.addEventListener("loadedmetadata", () => {
+          try { video.currentTime = t; } catch {  }
+          video.play().catch(() => {});
+        }, { once: true });
+      }
+      stallArm();
+    }, 5000);
+  };
+  ["waiting", "stalled"].forEach(ev => video.addEventListener(ev, stallArm));
+  ["playing", "canplay", "seeked", "pause", "ended", "emptied", "error"].forEach(ev => video.addEventListener(ev, stallClear));
+
+  // auto-hide controls + cursor in fullscreen while playing
+  let idleT = null;
+  const wake = () => {
+    stage.classList.remove("idle");
+    clearTimeout(idleT);
+    if (document.fullscreenElement === stage && !video.paused) {
+      idleT = setTimeout(() => stage.classList.add("idle"), 2500);
+    }
+  };
+  video.__wake = wake;
+  ["pointermove", "pointerdown", "fullscreenchange"].forEach(ev => stage.addEventListener(ev, wake));
+  video.addEventListener("play", wake);
+  video.addEventListener("pause", wake);
+
+  // debug panel (press D): shows what the player and the stream disagree on
+  const dbg = document.createElement("pre");
+  dbg.className = "vdbg";
+  dbg.hidden = true;
+  stage.appendChild(dbg);
+  let dbgT = null, lastSeek = null;
+  video.addEventListener("seeking", () => { lastSeek = { asked: video.currentTime, landed: null, t0: performance.now(), ms: null }; });
+  video.addEventListener("seeked", () => {
+    if (lastSeek) { lastSeek.landed = video.currentTime; lastSeek.ms = Math.round(performance.now() - lastSeek.t0); }
+  });
+  const f2 = (n) => (typeof n === "number" && isFinite(n) ? n.toFixed(2) : String(n));
+  const renderDbg = () => {
+    const b = video.buffered, rg = [];
+    for (let i = 0; i < b.length; i++) rg.push(f2(b.start(i)) + "–" + f2(b.end(i)));
+    const sb = video.seekable, sk = [];
+    for (let i = 0; i < sb.length; i++) sk.push(f2(sb.start(i)) + "–" + f2(sb.end(i)));
+    const hi = video.__hlsInfo, fr = video.__frag;
+    const dur = vidDuration(video);
+    const lines = [
+      "mode: " + (video.__mode || "?") + "   (H = switch direct/HLS)",
+      "element duration: " + f2(video.duration) + "s   library: " + f2((it && it.durationMs) ? it.durationMs / 1000 : 0) + "s",
+      "playlist total: " + (hi ? f2(hi.total) + "s" : "n/a"),
+      "currentTime: " + f2(video.currentTime) + "s   slider→" + f2((seek.value / 1000) * dur) + "s",
+      "last seek: asked " + (lastSeek ? f2(lastSeek.asked) : "-") + " landed " + (lastSeek && lastSeek.landed != null ? f2(lastSeek.landed) : "-") + (lastSeek && lastSeek.ms != null ? "  resumed in " + lastSeek.ms + " ms" : ""),
+      "buffered: " + (rg.join("  ") || "none"),
+      "seekable: " + (sk.join("  ") || "none"),
+      "range probe: " + (video.__probe ? video.__probe.status + " " + (video.__probe.range || "(no Content-Range)") : "n/a"),
+      "ready/rate: " + video.readyState + " / " + video.playbackRate,
+    ];
+    if (hi) {
+      lines.push("hls: " + hi.frags + " segs, first " + f2(hi.first) + "s, byterange " + hi.brange + ", discontinuity " + hi.disc + ", levels " + hi.levels);
+      lines.push("hls frag: " + (fr ? "#" + fr.sn + " start " + f2(fr.start) + " len " + f2(fr.dur) : "-"));
+      const fs = video.__fragStat;
+      if (fs) lines.push("last segment load: #" + fs.sn + " level " + fs.level + ", wait " + fs.ttfb + " ms" + (fs.up != null ? " (proxy waited " + fs.up + " ms for Google)" : "") + ", download " + fs.dl + " ms, " + fs.kb + " KB");
+    }
+    if (lastHlsFailure) lines.push("", "last HLS failure:", lastHlsFailure);
+    dbg.textContent = lines.join("\n");
+  };
+  video.__toggleDbg = () => {
+    dbg.hidden = !dbg.hidden;
+    clearInterval(dbgT);
+    if (dbg.hidden) return;
+    renderDbg();
+    dbgT = setInterval(() => { if (!video.isConnected) { clearInterval(dbgT); return; } renderDbg(); }, 400);
+  };
+
+  // lock-screen / media-key controls
+  if ("mediaSession" in navigator && window.MediaMetadata) {
+    try {
+      const ms = navigator.mediaSession;
+      ms.metadata = new MediaMetadata({ title: (it && it.fileName) || "Video" });
+      const live = (fn) => (d) => { if (video.isConnected) fn(d); };
+      ms.setActionHandler("play", live(() => video.play().catch(() => {})));
+      ms.setActionHandler("pause", live(() => video.pause()));
+      ms.setActionHandler("seekbackward", live(() => seekVideoBy(video, -10)));
+      ms.setActionHandler("seekforward", live(() => seekVideoBy(video, 10)));
+      ms.setActionHandler("seekto", live((d) => { if (d && isFinite(d.seekTime)) seekVideoTo(video, d.seekTime); }));
+    } catch {  }
+  }
+  return video;
+}
+
+const directFailed = new Set();   // media keys whose direct stream errored
+let hlsBroken = false;            // set once HLS has failed hard this session
+
+function resumeAt(stage, t) {
+  const v = stage.querySelector("video");
+  if (!v || !(t > 0)) return;
+  const go = () => { try { v.currentTime = t; } catch {  } };
+  if (v.readyState >= 1) go(); else v.addEventListener("loadedmetadata", go, { once: true });
+}
+
+// Does the direct stream honour byte ranges? If not, the browser can only seek
+// inside what it has already downloaded, so far jumps snap back.
+async function probeRange(url) {
+  const ac = new AbortController();
+  try {
+    const r = await fetch(url, { headers: { Range: "bytes=0-1" }, signal: ac.signal });
+    const range = r.headers.get("Content-Range") || "";
+    if (r.status < 200 || r.status >= 300) return { status: r.status, range, ok: true };
+    return { status: r.status, range, ok: r.status === 206 && /^bytes 0-1\//.test(range) };
+  } catch {
+    return { status: 0, range: "", ok: true };
+  } finally {
+    ac.abort();
+  }
+}
+
+async function startVideo(stage, it) {
+  let noRange = false;
+  try {
+    const ts = Number(localStorage.getItem("gh_norange")) || 0;
+    noRange = ts > 0 && Date.now() - ts < 86400000;
+  } catch {  }
+  if (noRange && it.durationMs > 30000 && !hlsBroken && !directFailed.has(it.mediaKey)) {
+    playHLS(stage, it);
+    return;
+  }
+  const video = mountVideoPlayer(stage, it);
+  video.__mode = "direct";
+  const src = `/api/media/${encodeURIComponent(it.mediaKey)}/video`;
+  video.src = src;
+  video.addEventListener("error", () => {
+    directFailed.add(it.mediaKey);
+    if (S.viewer) playHLS(stage, it);
+  }, { once: true });
+  const long = !it.durationMs || it.durationMs > 30000;
+  probeRange(src).then((p) => {
+    video.__probe = p;
+    try {
+      if (p.ok) localStorage.removeItem("gh_norange");
+      else if (p.status === 200) localStorage.setItem("gh_norange", String(Date.now()));
+    } catch {  }
+    if (p.ok || !long || hlsBroken || !video.isConnected || !S.viewer || S.viewer.list[S.viewer.idx] !== it) return;
+    const t = video.currentTime;
+    playHLS(stage, it);
+    const v = stage.querySelector("video");
+    if (!v || v === video) return;
+    const go = () => { try { v.currentTime = t; } catch {  } };
+    if (v.readyState >= 1) go(); else v.addEventListener("loadedmetadata", go, { once: true });
+  });
+}
+
+function analyzeTS(buf) {
+  const out = [];
+  const cnt = (stride, off) => {
+    let ok = 0, n = 0;
+    for (let i = off; i < buf.length; i += stride) { n++; if (buf[i] === 0x47) ok++; }
+    return ok + "/" + n;
+  };
+  out.push(`size ${buf.length} = ${(buf.length / 188).toFixed(2)} x188 = ${(buf.length / 192).toFixed(2)} x192`);
+  out.push(`sync bytes: @188 ${cnt(188, 0)}  @192+4 ${cnt(192, 4)}  @204 ${cnt(204, 0)}`);
+  let bad = -1;
+  for (let i = 0; i < buf.length; i += 188) if (buf[i] !== 0x47) { bad = i; break; }
+  if (bad >= 0) {
+    out.push(`first bad packet: byte ${bad} (packet #${bad / 188})`);
+    let re = -1;
+    for (let i = Math.max(0, bad - 188); i < buf.length - 376; i++) {
+      if (buf[i] === 0x47 && buf[i + 188] === 0x47 && buf[i + 376] === 0x47 && i !== bad - 188) { re = i; break; }
+    }
+    out.push(re >= 0 ? `realigns at byte ${re} (${re - bad} bytes from expected)` : "never realigns");
+    const hx = (a, b) => Array.from(buf.slice(Math.max(0, a), b)).map(x => x.toString(16).padStart(2, "0")).join(" ");
+    out.push(`bytes around break: ${hx(bad - 12, bad + 28)}`);
+  } else {
+    out.push("all packets aligned at 188");
+  }
+  return out.join("\n");
+}
+
+// Shown when HLS playback fails for good. Fetches the failing segment and prints
+// what actually came back (status, type, first bytes) so the cause is visible.
+let lastHlsFailure = "";
+function hlsFailureReport(hls, data, onUpdate) {
+  const short = (u) => {
+    try {
+      const x = new URL(u, location.href);
+      const q = x.searchParams.get("u");
+      if (q) {
+        try {
+          const y = new URL(atob(q.replace(/-/g, "+").replace(/_/g, "/")));
+          return y.host + y.pathname.slice(0, 80);
+        } catch {  }
+      }
+      return x.host + x.pathname.slice(0, 80);
+    } catch { return String(u).slice(0, 80); }
+  };
+  const lv = (hls.levels || []).map((l, i) =>
+    `  #${i} ${l.width || "?"}x${l.height || "?"} ${Math.round((l.bitrate || 0) / 1000)}kbps v:${l.videoCodec || "?"} a:${l.audioCodec || "?"}`).join("\n");
+  const lines = [
+    `type: ${data.type}`,
+    `details: ${data.details}`,
+    data.reason ? `reason: ${data.reason}` : "",
+    data.error && data.error.message ? `error: ${data.error.message}` : "",
+    data.frag ? `segment: #${data.frag.sn} start ${data.frag.start} -> ${short(data.frag.url)}` : "",
+    "levels:\n" + lv,
+  ].filter(Boolean);
+  const show = (extra) => onUpdate(lines.join("\n") + (extra ? "\n" + extra : ""));
+  const fragUrl = data.frag && data.frag.url;
+  if (!fragUrl) { show(""); return; }
+  show("checking segment...");
+  fetch(fragUrl).then(async (r) => {
+    const buf = new Uint8Array(await r.arrayBuffer());
+    const hex = Array.from(buf.slice(0, 16)).map(b => b.toString(16).padStart(2, "0")).join(" ");
+    const txt = new TextDecoder().decode(buf.slice(0, 80)).replace(/[^\x20-\x7e]/g, ".");
+    show(`segment fetch: HTTP ${r.status}, ${r.headers.get("Content-Type") || "no content-type"}, ${buf.length} bytes\nfirst bytes: ${hex}\nas text: ${txt}\n` + analyzeTS(buf));
+  }).catch((e) => show("segment fetch failed: " + e.message));
+}
+
+function showHlsFailure(hls, data) {
+  console.error("[player] HLS fatal error", data);
+  const st = document.getElementById("stage");
+  if (!st) return;
+  st.innerHTML = `<div class="muted">Playback failed (${esc(data.details)}). Try downloading the original instead.</div><pre class="vdiag" id="hlsDiag"></pre>`;
+  const box = st.querySelector("#hlsDiag");
+  hlsFailureReport(hls, data, (t) => { lastHlsFailure = t; if (box.isConnected) box.textContent = t; });
+}
+
+async function playHLS(stage, it) {
+  if (!S.viewer) return;
+  stopActiveHls();
+  const video = mountVideoPlayer(stage, it);
+  video.__mode = "hls";
+
+  if (!window.Hls) {
+    await new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.id = "hlsjs";
+      s.src = "/hls.min.js";
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    }).catch(() => {
+      stage.innerHTML = `<div class="muted">This video's codec isn't supported by this browser, and the HLS fallback failed to load.</div>`;
+      return;
+    });
+  }
+  if (!window.Hls || !S.viewer) return;
+
+  if (window.Hls.isSupported()) {
+    const hls = new window.Hls({
+      maxBufferLength: 90,
+      maxMaxBufferLength: 180,
+      maxBufferSize: 200 * 1000 * 1000, // default 60 MB caps the buffer on high-bitrate video
+      backBufferLength: 90,             // keeps more behind the playhead: going back is often instant
+      capLevelToPlayerSize: true,       // never decode bigger than the player is shown
+      maxBufferHole: 0.5,
+      nudgeMaxRetry: 6,
+      enableWorker: true,
+      startFragPrefetch: true,
+      abrEwmaDefaultEstimate: 8000000,
+      abrBandWidthFactor: 0.95,
+      abrBandWidthUpFactor: 0.8,
+    });
+    activeHls = hls;
+    // At 2x or faster, cap the automatic quality at 720p: less to download and
+    // decode per second of video. A quality picked by hand is not affected.
+    const applyRateCap = () => {
+      const lv = hls.levels || [];
+      let idx = -1;
+      lv.forEach((l, i) => { if (l.height <= 720 && (idx < 0 || l.height > lv[idx].height)) idx = i; });
+      hls.autoLevelCapping = video.playbackRate >= 2 ? idx : -1;
+    };
+    video.addEventListener("ratechange", applyRateCap);
+    hls.on(window.Hls.Events.MANIFEST_PARSED, applyRateCap);
+    // Warm up the segment under a target time (seek bar hover, held arrow keys):
+    // the request fills the browser cache and starts the server-side read-ahead.
+    let warmAc = null, warmT = null, warmUrl = "";
+    video.__hoverPrefetch = (t) => {
+      clearTimeout(warmT);
+      warmT = setTimeout(() => {
+        if (activeHls !== hls || isBuffered(video, t)) return;
+        const lv = hls.levels && hls.levels[hls.currentLevel >= 0 ? hls.currentLevel : 0];
+        const fr = lv && lv.details && lv.details.fragments;
+        if (!fr || !fr.length) return;
+        let f = null;
+        for (let i = 0; i < fr.length; i++) { if (fr[i].start <= t && t < fr[i].start + fr[i].duration) { f = fr[i]; break; } }
+        if (!f || !f.url || (f.byteRange && f.byteRange.length) || f.url === warmUrl) return;
+        warmUrl = f.url;
+        if (warmAc) warmAc.abort();
+        warmAc = new AbortController();
+        fetch(f.url, { signal: warmAc.signal, priority: "low" })
+          .then((r) => r.arrayBuffer()).catch(() => {});
+      }, 150);
+    };
+    hls.loadSource(`/api/media/${encodeURIComponent(it.mediaKey)}/hls.m3u8`);
+    hls.attachMedia(video);
+    hls.on(window.Hls.Events.LEVEL_LOADED, (_, data) => {
+      const dt = data && data.details;
+      const td = dt && dt.totalduration;
+      if (td > 0) video.__dur = td;
+      if (dt) {
+        const fr = dt.fragments || [];
+        video.__hlsInfo = {
+          total: td, frags: fr.length, first: fr[0] && fr[0].duration,
+          brange: !!(fr[0] && fr[0].byteRange && fr[0].byteRange.length),
+          disc: fr.some(f => f.cc !== fr[0].cc), levels: hls.levels ? hls.levels.length : 0,
+        };
+      }
+    });
+    hls.on(window.Hls.Events.FRAG_LOADED, (_, d) => {
+      const st = d && d.frag && d.frag.stats, ld = st && st.loading;
+      if (!ld) return;
+      let up = null;
+      try {
+        const nd = d.networkDetails;
+        const hv = nd && (nd.getResponseHeader ? nd.getResponseHeader("Server-Timing") : nd.headers && nd.headers.get("Server-Timing"));
+        const m = hv && /dur=(\d+)/.exec(hv);
+        if (m) up = Number(m[1]);
+      } catch {  }
+      video.__fragStat = { sn: d.frag.sn, level: d.frag.level, ttfb: Math.round(ld.first - ld.start), dl: Math.round(ld.end - ld.first), kb: Math.round((st.loaded || 0) / 1024), up };
+    });
+    hls.on(window.Hls.Events.FRAG_CHANGED, (_, d) => {
+      video.__frag = d && d.frag ? { sn: d.frag.sn, start: d.frag.start, dur: d.frag.duration } : null;
+    });
+    hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+      const lv = hls.levels || [];
+      const spd = stage.querySelector("#vbSpeed");
+      if (!lv.length || !spd || stage.querySelector("#vbQual")) return;
+      const qb = document.createElement("button");
+      qb.className = "vbtn vspeed";
+      qb.id = "vbQual";
+      qb.title = "Quality";
+      spd.before(qb);
+      // Google's renditions have odd heights (472, 358, 238); show the standard name.
+      // Short side, so portrait videos get the same names as landscape.
+      const std = (h) => [144, 240, 360, 480, 720, 1080, 1440, 2160].reduce((a, b) => Math.abs(b - h) < Math.abs(a - h) ? b : a);
+      const qn = (l) => std(Math.min(l.width || l.height, l.height));
+      let pick = -1;
+      try {
+        const sq = localStorage.getItem("gh_q");
+        if (sq && sq !== "auto") {
+          const i = lv.findIndex(l => qn(l) === std(Number(sq)));
+          if (i >= 0) { pick = i; hls.currentLevel = i; }
+        }
+      } catch {  }
+      const label = () => {
+        if (pick >= 0) return qn(lv[pick]) + "p";
+        const c = lv[hls.currentLevel];
+        return c ? "Auto " + qn(c) + "p" : "Auto";
+      };
+      const order = () => [-1].concat(lv.map((_, i) => i).sort((a, b) => lv[b].height - lv[a].height));
+      const refresh = () => { qb.textContent = label(); };
+      // quality menu: opens above the button, highest first, Auto last
+      const menu = document.createElement("div");
+      menu.className = "vqmenu";
+      menu.hidden = true;
+      stage.appendChild(menu);
+      let open = false;
+      const onDown = (e) => { if (!menu.contains(e.target) && !qb.contains(e.target)) close(); };
+      const onKey = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+      };
+      const close = () => {
+        open = false;
+        menu.hidden = true;
+        document.removeEventListener("pointerdown", onDown, true);
+        document.removeEventListener("keydown", onKey, true);
+      };
+      const render = () => {
+        menu.textContent = "";
+        const items = lv.map((_, i) => i).sort((x, y) => lv[y].height - lv[x].height).concat(-1);
+        items.forEach((idx) => {
+          const item = document.createElement("button");
+          item.className = "vqitem" + (idx === pick ? " on" : "");
+          const cur = idx < 0 && lv[hls.currentLevel] ? " (" + qn(lv[hls.currentLevel]) + "p)" : "";
+          item.textContent = (idx < 0 ? "Auto" : qn(lv[idx]) + "p") + cur;
+          item.addEventListener("click", () => {
+            pick = idx;
+            hls.currentLevel = idx;
+            try { localStorage.setItem("gh_q", idx < 0 ? "auto" : String(qn(lv[idx]))); } catch {  }
+            refresh();
+            close();
+          });
+          menu.appendChild(item);
+        });
+      };
+      qb.addEventListener("click", () => {
+        qb.blur();
+        if (open) { close(); return; }
+        render();
+        const sr = stage.getBoundingClientRect(), br = qb.getBoundingClientRect();
+        menu.style.right = (sr.right - br.right) + "px";
+        menu.style.bottom = (sr.bottom - br.top + 8) + "px";
+        menu.hidden = false;
+        open = true;
+        document.addEventListener("pointerdown", onDown, true);
+        document.addEventListener("keydown", onKey, true);
+      });
+      hls.on(window.Hls.Events.LEVEL_SWITCHED, refresh);
+      refresh();
+    });
+    // Hovering the seek bar warms the segment under the pointer (the proxy marks
+    // segments cacheable), so the click that follows resumes sooner.
+    {
+      const seekEl = stage.querySelector("#vbSeek");
+      let warmT = null, warmAC = null, warmKey = "";
+      const warm = (clientX, tSec) => {
+        const lv = hls.levels && hls.levels[hls.currentLevel >= 0 ? hls.currentLevel : 0];
+        const fr = lv && lv.details && lv.details.fragments;
+        const dur = vidDuration(video);
+        if (!seekEl || !fr || !fr.length || !(dur > 0)) return;
+        const r = seekEl.getBoundingClientRect();
+        const t = tSec != null ? tSec : Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * dur;
+        const b = video.buffered;
+        for (let i = 0; i < b.length; i++) if (t >= b.start(i) && t <= b.end(i)) return;
+        const f = fr.find(x => t >= x.start && t < x.start + x.duration);
+        if (!f || f.url === warmKey) return;
+        warmKey = f.url;
+        if (warmAC) warmAC.abort();
+        warmAC = new AbortController();
+        fetch(f.url, { signal: warmAC.signal, cache: "force-cache" }).then(r => r.arrayBuffer()).catch(() => {});
+      };
+      if (seekEl) {
+        seekEl.addEventListener("pointermove", (e) => {
+          if (e.pointerType === "touch") return;
+          clearTimeout(warmT);
+          const x = e.clientX;
+          warmT = setTimeout(() => warm(x), 60);
+        });
+        seekEl.addEventListener("pointerleave", () => { clearTimeout(warmT); });
+        seekEl.addEventListener("input", () => {
+          clearTimeout(warmT);
+          warmT = setTimeout(() => {
+            const d = vidDuration(video);
+            if (d > 0) warm(0, (seekEl.value / 1000) * d);
+          }, 100);
+        });
+      }
+    }
+    let mediaRetried = false, netRetries = 0;
+    hls.on(window.Hls.Events.ERROR, (_, data) => {
+      if (!data.fatal) return;
+      if (activeHls !== hls) { try { hls.destroy(); } catch {  } return; }
+      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && netRetries < 3) {
+        netRetries++;
+        hls.startLoad();
+        return;
+      }
+      if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRetried) {
+        mediaRetried = true;
+        hls.recoverMediaError();
+        return;
+      }
+      hlsBroken = true;
+      if (!directFailed.has(it.mediaKey) && S.viewer && S.viewer.list[S.viewer.idx] === it) {
+        console.error("[player] HLS fatal error, falling back to direct stream", data);
+        const t = video.currentTime;
+        hlsFailureReport(hls, data, (txt) => { lastHlsFailure = txt; });
+        hls.destroy();
+        activeHls = null;
+        toast(`HLS failed (${data.details}); using the direct stream`, "err", 4000);
+        startVideo(stage, it);
+        resumeAt(stage, t);
+        return;
+      }
+      showHlsFailure(hls, data);
+      hls.destroy();
+      activeHls = null;
+    });
+  } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+    video.src = `/api/media/${encodeURIComponent(it.mediaKey)}/hls.m3u8`;
+  } else {
+    stage.innerHTML = `<div class="muted">HLS not supported in this browser.</div>`;
+  }
+}
+
+function renderSettings(content, titleEl) {
+  titleEl.textContent = "Settings";
+  const st = S.state || {};
+  const el = h(`
+  <div class="settings">
+    <div class="panel">
+      <h3>Account &amp; credentials <small>Android credential strings, same format as the desktop app</small></h3>
+      <div id="accts"></div>
+      <label class="field" style="margin-top:12px"><span>Add credential string</span>
+        <textarea id="cred" placeholder="androidId=…&app=…&client_sig=…&Email=…&Token=…&lang=…&service=auth/photos.native"></textarea></label>
+      <button class="btn primary" id="addCred">Add account</button>
+    </div>
+
+    <div class="panel">
+      <h3>Library sync</h3>
+      <div class="stat-row" id="libStats"></div>
+      <div class="row" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn" id="syncInc">Sync changes</button>
+        <button class="btn" id="syncFull">Full resync</button>
+        <span class="grow" style="flex:1"></span>
+        <label class="field" style="padding:0;min-width:190px"><span>Auto-sync</span>
+          <select id="autoSyncSel">${autoSyncOptions(st.autosyncSec)}</select>
+        </label>
+        <button class="btn" id="autoSyncSave">Apply</button>
+      </div>
+      <p class="faint" style="margin-top:10px">Full resync re-walks your entire library (first sync does this automatically). “Sync changes” fetches only what changed — fast.</p>
+    </div>
+
+    <div class="panel">
+      <h3>About</h3>
+      <p class="muted">Photon ${esc(st.version || "")} · unofficial Google Photos client using the Android internal protocol.</p>
+      <p class="faint">Runs anywhere — Windows, Linux, VPS. Config: <span class="mono">library-web.config</span> · Data: <span class="mono">${esc(st.dataDir || "data/")}</span></p>
+    </div>
+  </div>`);
+  content.appendChild(el);
+
+  drawAccounts(el.querySelector("#accts"));
+
+  el.querySelector("#addCred").addEventListener("click", async () => {
+    const cred = el.querySelector("#cred").value.trim();
+    if (!cred) { toast("Paste a credential string first", "warn"); return; }
+    try {
+      await api("/api/account/credentials", { json: { authString: cred } });
+      toast("Account added & selected", "ok");
+      el.querySelector("#cred").value = "";
+      await refreshState(); render();
+    } catch (e) { toast(e.message, "err"); }
+  });
+
+  const stats = st.stats || {};
+  el.querySelector("#libStats").innerHTML = `
+    <div class="stat"><b>${stats.totalItems ?? 0}</b><span>items</span></div>
+    <div class="stat"><b>${stats.videos ?? 0}</b><span>videos</span></div>
+    <div class="stat"><b>${stats.photos ?? 0}</b><span>photos</span></div>
+    <div class="stat"><b>${fmtSize(stats.totalSize)}</b><span>library size</span></div>
+    <div class="stat"><b>${(stats.videoHours || 0).toFixed(1)} h</b><span>video runtime</span></div>`;
+
+  el.querySelector("#syncInc").addEventListener("click", async () => {
+    try { await api("/api/library/sync", { json: { full: false } }); toast("Sync started", "ok"); syncSoon(); }
+    catch (e) { toast(e.message, "err"); }
+  });
+  el.querySelector("#syncFull").addEventListener("click", () => {
+    confirmModal("Full resync?", "This re-reads your whole library from Google Photos. Useful if items look stale.", async () => {
+      try { await api("/api/library/sync", { json: { full: true } }); toast("Full resync started", "ok"); syncSoon(); }
+      catch (e) { toast(e.message, "err"); }
+    });
+  });
+  el.querySelector("#autoSyncSave").addEventListener("click", async () => {
+    const v = parseInt(el.querySelector("#autoSyncSel").value, 10);
+    try {
+      const res = await api("/api/library/autosync", { json: { intervalSec: v } });
+      if (S.state) S.state.autosyncSec = res.intervalSec;
+      toast(res.intervalSec < 0 ? "Auto-sync disabled" : "Auto-sync interval saved", "ok");
+      const card = document.getElementById("syncCard");
+      if (card) renderSyncCard(card);
+    } catch (e) { toast(e.message, "err"); }
+  });
+}
+
+async function switchAccount(email) {
+  const uploading = !!(S.state && S.state.upload && S.state.upload.running);
+  if (uploading && !confirm("Web uploads are running. Switching accounts will cancel them. Switch anyway?")) return false;
+  await api("/api/account/select", { json: { email, force: uploading } });
+  await onAccountChanged({ account: email, epoch: -1 }, { force: true });
+  return true;
+}
+
+function setupAccountMenu(shell) {
+  const btn = shell.querySelector("#acctBtn");
+  const menu = shell.querySelector("#acctMenu");
+  if (!btn || !menu) return;
+  const close = () => { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); };
+
+  async function open() {
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    menu.innerHTML = `<div class="acctmenu-note">Loading…</div>`;
+    let data;
+    try { data = await api("/api/account"); }
+    catch (e) { menu.innerHTML = `<div class="acctmenu-note">${esc(e.message)}</div>`; return; }
+    if (menu.hidden) return;
+    const accounts = data.accounts || [];
+    const current = (S.state && S.state.account) || data.selected;
+    menu.innerHTML = "";
+    if (!accounts.length) menu.appendChild(h(`<div class="acctmenu-note">No accounts yet</div>`));
+    for (const a of accounts) {
+      const active = a.email === current;
+      const item = h(`
+        <button class="vitem acctitem ${active ? "active" : ""}" role="menuitemradio" aria-checked="${active}" data-email="${esc(a.email)}">
+          <div class="avatar">${esc(a.email.slice(0, 1).toUpperCase())}</div>
+          <span class="acctitem-em">${esc(a.email)}${a.needsTokenBinding ? '<small>needs token binding</small>' : ""}</span>
+          ${ICONS.check.replace("viewBox", 'class="vcheck" viewBox')}
+        </button>`);
+      menu.appendChild(item);
+    }
+    menu.appendChild(h(`<div class="acctmenu-sep"></div>`));
+    menu.appendChild(h(`<button class="vitem" data-manage="1"><span class="vic">${ICONS.gear}</span><span>Manage accounts…</span></button>`));
+  }
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (menu.hidden) open(); else close();
+  });
+  menu.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (e.target.closest("[data-manage]")) { close(); nav("settings"); return; }
+    const item = e.target.closest("[data-email]");
+    if (!item) return;
+    const email = item.dataset.email;
+    if (item.classList.contains("active")) { close(); return; }
+    close();
+    try { await switchAccount(email); }
+    catch (err) { toast(err.message, "err"); }
+  });
+  shell.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) { close(); btn.focus(); } });
+
+  if (S.acctMenuOutside) document.removeEventListener("click", S.acctMenuOutside);
+  S.acctMenuOutside = (e) => { if (!menu.hidden && !e.target.closest("#acctWrap")) close(); };
+  document.addEventListener("click", S.acctMenuOutside);
+}
+
+async function drawAccounts(el) {
+  let data;
+  try { data = await api("/api/account"); } catch (e) { el.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
+  el.innerHTML = "";
+  const accounts = data.accounts || [];
+  if (!accounts.length) {
+    el.appendChild(h(`<div class="muted" style="margin-bottom:8px">No accounts yet. Capture a credential from your Android device (see the README on the project page) and paste it below.</div>`));
+  }
+  for (const a of accounts) {
+    const row = h(`
+    <div class="acct ${a.email === data.selected ? "selected" : ""}">
+      <div class="avatar">${esc(a.email.slice(0, 1).toUpperCase())}</div>
+      <div class="em"><b>${esc(a.email)}</b>
+        <small>${a.email === data.selected ? "selected" : ""} ${a.needsTokenBinding ? '<span class="pill warn">needs token binding</span>' : ""}</small>
+      </div>
+      ${a.needsTokenBinding ? `<button class="btn small" data-a="bind">Bind via ADB</button>` : ""}
+      ${a.email !== data.selected ? `<button class="btn small" data-a="select">Use</button>` : '<span class="pill">active</span>'}
+      <button class="btn small danger" data-a="remove">${ICONS.trash}</button>
+    </div>`);
+    row.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-a]");
+      if (!btn) return;
+      const act = btn.dataset.a;
+      try {
+        if (act === "select") {
+          if (await switchAccount(a.email)) drawAccounts(el);
+          return;
+        }
+        if (act === "remove") { await api(`/api/account/credentials?email=${encodeURIComponent(a.email)}`, { method: "DELETE" }); toast("Account removed", "ok"); }
+        if (act === "bind") {
+          btn.disabled = true;
+          await api("/api/account/token-binding", { json: { email: a.email } });
+          toast("Token binding alias attached", "ok");
+        }
+        await refreshState(); render();
+      } catch (err) { toast(err.message, "err"); btn.disabled = false; }
+    });
+    el.appendChild(row);
+  }
+}
+
+function modalEsc(e) { if (e.key === "Escape") closeModal(); }
+function modal(html, mount) {
+  const back = h(`<div class="modal-back"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`);
+  $modalRoot.appendChild(back);
+  back.addEventListener("click", (e) => { if (e.target === back) closeModal(); });
+  document.addEventListener("keydown", modalEsc);
+  const m = back.querySelector(".modal");
+  mount && mount(m);
+  const first = m.querySelector("input, select, textarea, button");
+  if (first) first.focus();
+  return back;
+}
+function closeModal() { $modalRoot.innerHTML = ""; document.removeEventListener("keydown", modalEsc); }
+
+function confirmModal(title, text, onYes) {
+  modal(`<h3>${esc(title)}</h3><p>${esc(text)}</p>
+    <div class="row"><button class="btn" id="no">Cancel</button><button class="btn danger" id="yes">Confirm</button></div>`, (m) => {
+    m.querySelector("#no").addEventListener("click", closeModal);
+    m.querySelector("#yes").addEventListener("click", async () => { closeModal(); await onYes(); });
+  });
+}
+
+function promptModal(title, value, onOk) {
+  modal(`<h3>${esc(title)}</h3>
+    <input type="text" id="v" value="${esc(value)}" placeholder="Name">
+    <div class="row"><button class="btn" id="no">Cancel</button><button class="btn primary" id="yes">OK</button></div>`, (m) => {
+    const input = m.querySelector("#v");
+    input.focus(); input.select();
+    const submit = async () => { const v = input.value.trim(); if (!v) return; closeModal(); await onOk(v); };
+    m.querySelector("#no").addEventListener("click", closeModal);
+    m.querySelector("#yes").addEventListener("click", submit);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  });
+}
+
+function autoSyncLabel(sec) {
+  if (sec < 0) return "Auto-sync off";
+  if (!sec) sec = 120;
+  return sec % 60 === 0 ? `Auto-sync every ${sec / 60} min` : `Auto-sync every ${sec} s`;
+}
+
+function autoSyncOptions(sec) {
+  if (sec === 0 || sec == null) sec = 120;
+  const opts = [
+    [-1, "Off (manual sync only)"], [30, "Every 30 seconds"], [60, "Every minute"],
+    [120, "Every 2 minutes"], [300, "Every 5 minutes"], [900, "Every 15 minutes"],
+    [3600, "Every hour"],
+  ];
+  if (!opts.some(o => o[0] === sec)) opts.push([sec, `Every ${sec} seconds`]);
+  opts.sort((a, b) => a[0] - b[0]);
+  return opts.map(([v, l]) => `<option value="${v}" ${sec === v ? "selected" : ""}>${esc(l)}</option>`).join("");
+}
+
+function pollSync() {
+  if (S.syncWatching) return;
+  S.syncWatching = true;
+  const tick = async () => {
+    S.syncTimer = null;
+    if (!S.me || !S.me.loggedIn) { S.syncWatching = false; return; }
+    let delay = 10000;
+    try {
+      const card = document.getElementById("syncCard");
+      const wasRunning = !!(S.state && S.state.sync && S.state.sync.running);
+      const data = await api("/api/library/status");
+      if (S.state) {
+        S.state.sync = data.sync;
+        S.state.counts = data.counts;
+        S.state.stats = data.stats;
+        S.state.autosyncSec = data.autosyncSec;
+      }
+      if (card) renderSyncCard(card);
+      if (data.sync && data.sync.running) {
+        delay = 1500;
+      } else if (wasRunning) {
+        if (data.sync.lastError) toast("Sync failed: " + data.sync.lastError, "err");
+        else if (data.sync.itemsUpdated > 0 || data.sync.itemsDeleted > 0) {
+          toast(`Library synced (+${data.sync.itemsUpdated} / −${data.sync.itemsDeleted})`, "ok");
+          refreshAfterSync();
+        } else syncAlbumsRefresh();
+      }
+    } catch {  }
+    if (S.syncTimer === null && S.syncWatching) S.syncTimer = setTimeout(tick, delay);
+  };
+  S.syncTickFn = tick;
+  S.syncTimer = setTimeout(tick, 400);
+}
+
+function syncSoon() {
+  if (!S.syncWatching) { pollSync(); return; }
+  clearTimeout(S.syncTimer);
+  S.syncTimer = setTimeout(S.syncTickFn, 800);
+}
+
+function stopTimers() {
+  clearTimeout(S.syncTimer); S.syncTimer = null;
+  S.syncWatching = false;
+  disconnectEvents();
+}
+
+function render() {
+  S.watchedDirty = false;
+  closeViewer();
+  const contentFns = {
+    library: renderLibrary,
+    albums: renderAlbums,
+    settings: renderSettings,
+  };
+  renderShell((content, title) => contentFns[S.route.view](content, title));
+}
+
+boot();
