@@ -161,9 +161,9 @@ func (ix *Index) matches(it *Item, spec QuerySpec) bool {
 	case "trash":
 		return it.TrashTimestamp > 0
 	case "video_album":
-		return isLibraryVideo(it) && len(it.CollectionIDs) > 0
+		return isLibraryVideo(it) && ix.inAlbum(it)
 	case "video_noalbum":
-		return isLibraryVideo(it) && len(it.CollectionIDs) == 0
+		return isLibraryVideo(it) && !ix.inAlbum(it)
 	case "watched":
 		return isLibraryVideo(it) && ix.isWatched(it)
 	case "unwatched":
@@ -184,6 +184,16 @@ func (ix *Index) matches(it *Item, spec QuerySpec) bool {
 	default:
 		return !it.IsArchived && it.TrashTimestamp == 0
 	}
+}
+
+// inAlbum ignores CollectionIDs that are not real albums (Google adds others). Caller holds ix.mu.
+func (ix *Index) inAlbum(it *Item) bool {
+	for _, id := range it.CollectionIDs {
+		if _, ok := ix.albums[id]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 var RecentWindows = []int{7, 14, 30}
@@ -384,7 +394,7 @@ func (ix *Index) baseCounts() map[string]int {
 			count("trash", it)
 		}
 		if isLibraryVideo(it) {
-			if len(it.CollectionIDs) > 0 {
+			if ix.inAlbum(it) {
 				count("video_album", it)
 			} else {
 				count("video_noalbum", it)
