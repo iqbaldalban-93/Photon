@@ -416,9 +416,26 @@ func (ix *Index) baseCounts() map[string]int {
 func (ix *Index) ListAlbums() []*Album {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
+	// Count like the album page does (no trash, duplicates merged), not Google's itemCount.
+	seen := map[string]map[string]struct{}{}
+	for _, it := range ix.items {
+		if it.TrashTimestamp > 0 {
+			continue
+		}
+		for _, id := range it.CollectionIDs {
+			if _, ok := ix.albums[id]; !ok {
+				continue
+			}
+			if seen[id] == nil {
+				seen[id] = map[string]struct{}{}
+			}
+			seen[id][identityKey(it)] = struct{}{}
+		}
+	}
 	out := make([]*Album, 0, len(ix.albums))
 	for _, al := range ix.albums {
 		cp := *al
+		cp.ItemCount = int64(len(seen[al.Key]))
 		out = append(out, &cp)
 	}
 	sort.Slice(out, func(i, j int) bool {
