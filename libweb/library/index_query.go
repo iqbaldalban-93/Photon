@@ -160,6 +160,10 @@ func (ix *Index) matches(it *Item, spec QuerySpec) bool {
 		return it.IsArchived && it.TrashTimestamp == 0
 	case "trash":
 		return it.TrashTimestamp > 0
+	case "video_album":
+		return isLibraryVideo(it) && len(it.CollectionIDs) > 0
+	case "video_noalbum":
+		return isLibraryVideo(it) && len(it.CollectionIDs) == 0
 	case "watched":
 		return isLibraryVideo(it) && ix.isWatched(it)
 	case "unwatched":
@@ -346,7 +350,7 @@ func (ix *Index) baseCounts() map[string]int {
 	if ix.countsCache != nil && ix.countsAt == ix.version && ix.countsWG == ix.watchedGen && ix.countsAcct == acct {
 		return ix.countsCache
 	}
-	c := map[string]int{"all": 0, "video": 0, "photo": 0, "favorite": 0, "archived": 0, "trash": 0, "watched": 0, "unwatched": 0}
+	c := map[string]int{"all": 0, "video": 0, "photo": 0, "favorite": 0, "archived": 0, "trash": 0, "watched": 0, "unwatched": 0, "video_album": 0, "video_noalbum": 0}
 	seen := map[string]map[string]struct{}{}
 	count := func(cat string, it *Item) {
 		m := seen[cat]
@@ -380,6 +384,11 @@ func (ix *Index) baseCounts() map[string]int {
 			count("trash", it)
 		}
 		if isLibraryVideo(it) {
+			if len(it.CollectionIDs) > 0 {
+				count("video_album", it)
+			} else {
+				count("video_noalbum", it)
+			}
 			if ix.isWatched(it) {
 				count("watched", it)
 			} else {
