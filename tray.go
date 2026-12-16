@@ -84,7 +84,17 @@ func (c *trayController) Start() {
 
 	c.createFlyout()
 	t.OnClick(func() {})
-	t.OnRightClick(c.toggleFlyout)
+	if runtime.GOOS == "linux" {
+		// shortcut: panels (e.g. Xfce) draw their own right-click menu and skip the flyout, so use a native menu.
+		t.OnClick(c.showWindow)
+		m := c.app.NewMenu()
+		m.Add("Open Photon").OnClick(func(*application.Context) { c.showWindow() })
+		m.Add("Sync library").OnClick(func(*application.Context) { backend.TriggerLibrarySync() })
+		m.Add("Quit").OnClick(func(*application.Context) { c.app.Quit() })
+		t.SetMenu(m)
+	} else {
+		t.OnRightClick(c.toggleFlyout)
+	}
 	t.OnDoubleClick(func() {
 		c.flyout.Hide()
 		c.showWindow()
