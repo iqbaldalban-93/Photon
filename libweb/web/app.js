@@ -755,6 +755,19 @@ async function loadItems(append = false) {
   }
 }
 
+// Everything in a duplicate group except its newest file (by date taken, then upload time, then size).
+function oldDuplicates(group) {
+  const items = group.items || [];
+  if (items.length < 2) return [];
+  const rank = (it) => [it.timestampMs || 0, it.uploadedAt || 0, it.size || 0];
+  let keep = items[0];
+  for (const it of items) {
+    const a = rank(it), b = rank(keep);
+    for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) { if (a[i] > b[i]) keep = it; break; } }
+  }
+  return items.filter(it => it !== keep);
+}
+
 async function loadDuplicates() {
   const grid = S.gridEl;
   if (!grid) return;
@@ -780,9 +793,26 @@ async function loadDuplicates() {
       return;
     }
     const frag = document.createDocumentFragment();
-    frag.appendChild(h(`<div class="duplicate-summary">Found ${groups.length} duplicate groups across ${S.items.length} items. Select the copies you want to move to Trash.</div>`));
+    const summary = h(`<div class="duplicate-summary"><span>Found ${groups.length} duplicate groups across ${S.items.length} items. Select the copies you want to move to Trash.</span>
+      <button class="btn small" data-dup="old-all" title="In every group, select everything except the newest file">Select all old (keep newest)</button>
+      <button class="btn small ghost" data-dup="clear">Clear</button></div>`);
+    summary.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-dup]");
+      if (!b) return;
+      S.selection.clear();
+      if (b.dataset.dup === "old-all") for (const g of groups) for (const it of oldDuplicates(g)) S.selection.add(it.mediaKey);
+      redrawSelection(); setupSelectionBar();
+      if (b.dataset.dup === "old-all") toast(`Selected ${S.selection.size} old file(s), newest of each group kept`, "ok", 2500);
+    });
+    frag.appendChild(summary);
     for (const group of groups) {
-      frag.appendChild(h(`<div class="duplicate-group-title" style="grid-column:1/-1">Prefix “${esc(group.prefix)}” · ${group.items.length} items</div>`));
+      const title = h(`<div class="duplicate-group-title" style="grid-column:1/-1"><span>Prefix “${esc(group.prefix)}” · ${group.items.length} items</span>
+        <button class="btn small ghost" data-dup="old-group">Select old</button></div>`);
+      title.querySelector("button").addEventListener("click", () => {
+        for (const it of oldDuplicates(group)) S.selection.add(it.mediaKey);
+        redrawSelection(); setupSelectionBar();
+      });
+      frag.appendChild(title);
       for (const item of group.items) frag.appendChild(tileEl(item));
     }
     grid.appendChild(frag);
