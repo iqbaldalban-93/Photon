@@ -271,8 +271,9 @@ label.field span { display: block; font-size: 12.5px; color: var(--text-dim); ma
 .chip .n { opacity: .75; font-size: 12px; margin-left: 4px; }
 
 .duplicate-summary, .duplicate-group-title { grid-column: 1/-1; }
-.duplicate-summary { padding: 6px 4px 12px; color: var(--text-dim); font-size: 13px; }
-.duplicate-group-title { padding: 12px 4px 2px; font-weight: 600; }
+.duplicate-summary { padding: 6px 4px 12px; color: var(--text-dim); font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.duplicate-summary > span { flex: 1 1 100%; }
+.duplicate-group-title { padding: 12px 4px 2px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 .scroller { flex: 1; overflow-y: auto; min-height: 0; overscroll-behavior: contain; overflow-anchor: none; }
 .grid-wrap { padding: 10px 12px calc(var(--tabbar-h) + 96px); }
