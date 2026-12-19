@@ -69,6 +69,10 @@ export function SetDeleteFromHost(deleteFromHost: boolean): $CancellablePromise<
     return $Call.ByID(377345147, deleteFromHost);
 }
 
+export function SetPermanentDelete(permanentDelete: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3444074911, permanentDelete);
+}
+
 export function SetDisableUnsupportedFilesFilter(disableUnsupportedFilesFilter: boolean): $CancellablePromise<void> {
     return $Call.ByID(821557574, disableUnsupportedFilesFilter);
 }

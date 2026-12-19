@@ -88,7 +88,7 @@ func uploadFileWithCallback(ctx context.Context, deps workerDeps, filePath strin
 				Message:  "Already in library",
 			})
 			if deps.cfg.DeleteFromHost {
-				if err := deleteFileFromHost(filePath); err != nil {
+				if err := deleteFileFromHost(filePath, deps.cfg.PermanentDelete); err != nil {
 					return historyKey, true, fmt.Errorf("file exists in library but failed to delete local copy: %w", err)
 				}
 			}
@@ -129,7 +129,7 @@ func uploadFileWithCallback(ctx context.Context, deps workerDeps, filePath strin
 				Message:  "Already in library",
 			})
 			if deps.cfg.DeleteFromHost {
-				if err := deleteFileFromHost(filePath); err != nil {
+				if err := deleteFileFromHost(filePath, deps.cfg.PermanentDelete); err != nil {
 					return mediakey, true, fmt.Errorf("file exists in library but failed to delete local copy: %w", err)
 				}
 			}
@@ -191,7 +191,7 @@ func uploadFileWithCallback(ctx context.Context, deps workerDeps, filePath strin
 	}
 
 	if deps.cfg.DeleteFromHost {
-		if err := deleteFileFromHost(filePath); err != nil {
+		if err := deleteFileFromHost(filePath, deps.cfg.PermanentDelete); err != nil {
 			return mediaKey, false, fmt.Errorf("uploaded successfully but failed to delete file: %w", err)
 		}
 	}

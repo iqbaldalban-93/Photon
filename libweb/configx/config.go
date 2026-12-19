@@ -26,6 +26,7 @@ type Photos struct {
 	ForceUpload                   bool     `json:"forceUpload"`
 	UploadThreads                 int      `json:"uploadThreads"`
 	DeleteFromHost                bool     `json:"deleteFromHost"`
+	PermanentDelete               bool     `json:"permanentDelete"`
 	DisableUnsupportedFilesFilter bool     `json:"disableUnsupportedFilesFilter"`
 	SetDateFromFilename           bool     `json:"setDateFromFilename"`
 	ExcludePattern                string   `json:"excludePattern"`

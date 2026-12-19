@@ -10,6 +10,7 @@ type Config struct {
 	ForceUpload                   bool            `json:"forceUpload" koanf:"force_upload"`
 	UploadThreads                 int             `json:"uploadThreads" koanf:"upload_threads"`
 	DeleteFromHost                bool            `json:"deleteFromHost" koanf:"delete_from_host"`
+	PermanentDelete               bool            `json:"permanentDelete" koanf:"permanent_delete"`
 	DisableUnsupportedFilesFilter bool            `json:"disableUnsupportedFilesFilter" koanf:"disable_unsupported_files_filter"`
 	SetDateFromFilename           bool            `json:"setDateFromFilename" koanf:"set_date_from_filename"`
 	ExcludePattern                string          `json:"excludePattern" koanf:"exclude_pattern"`

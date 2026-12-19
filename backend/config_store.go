@@ -109,6 +109,10 @@ func (g *ConfigManager) SetDeleteFromHost(deleteFromHost bool) {
 	saveSet(func(c *Config) { c.DeleteFromHost = deleteFromHost })
 }
 
+func (g *ConfigManager) SetPermanentDelete(permanentDelete bool) {
+	saveSet(func(c *Config) { c.PermanentDelete = permanentDelete })
+}
+
 func (g *ConfigManager) SetDisableUnsupportedFilesFilter(disableUnsupportedFilesFilter bool) {
 	saveSet(func(c *Config) { c.DisableUnsupportedFilesFilter = disableUnsupportedFilesFilter })
 }

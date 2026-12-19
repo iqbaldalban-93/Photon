@@ -143,6 +143,7 @@ export class Config {
     "forceUpload": boolean;
     "uploadThreads": number;
     "deleteFromHost": boolean;
+    "permanentDelete": boolean;
     "disableUnsupportedFilesFilter": boolean;
     "setDateFromFilename": boolean;
     "excludePattern": string;
@@ -187,6 +188,9 @@ export class Config {
         }
         if (!("deleteFromHost" in $$source)) {
             this["deleteFromHost"] = false;
+        }
+        if (!("permanentDelete" in $$source)) {
+            this["permanentDelete"] = false;
         }
         if (!("disableUnsupportedFilesFilter" in $$source)) {
             this["disableUnsupportedFilesFilter"] = false;

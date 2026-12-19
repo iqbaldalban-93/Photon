@@ -26,6 +26,7 @@ interface Settings {
     recursive: boolean
     forceUpload: boolean
     deleteFromHost: boolean
+    permanentDelete: boolean
     disableUnsupportedFilesFilter: boolean
     setDateFromFilename: boolean
     closeToTray: boolean
@@ -42,6 +43,7 @@ const settings = ref<Settings>({
     recursive: false,
     forceUpload: false,
     deleteFromHost: false,
+    permanentDelete: false,
     disableUnsupportedFilesFilter: false,
     setDateFromFilename: false,
     closeToTray: false,
@@ -130,6 +132,7 @@ onMounted(async () => {
             recursive: config.recursive || false,
             forceUpload: config.forceUpload || false,
             deleteFromHost: config.deleteFromHost || false,
+            permanentDelete: config.permanentDelete || false,
             disableUnsupportedFilesFilter: config.disableUnsupportedFilesFilter || false,
             setDateFromFilename: config.setDateFromFilename || false,
             closeToTray: config.closeToTray || false,
@@ -165,6 +168,7 @@ watch(() => settings.value.saver, persist(() => ConfigManager.SetSaver(settings.
 watch(() => settings.value.recursive, persist(() => ConfigManager.SetRecursive(settings.value.recursive)))
 watch(() => settings.value.forceUpload, persist(() => ConfigManager.SetForceUpload(settings.value.forceUpload)))
 watch(() => settings.value.deleteFromHost, persist(() => ConfigManager.SetDeleteFromHost(settings.value.deleteFromHost)))
+watch(() => settings.value.permanentDelete, persist(() => ConfigManager.SetPermanentDelete(settings.value.permanentDelete)))
 watch(() => settings.value.disableUnsupportedFilesFilter, persist(() => ConfigManager.SetDisableUnsupportedFilesFilter(settings.value.disableUnsupportedFilesFilter)))
 watch(() => settings.value.setDateFromFilename, persist(() => ConfigManager.SetSetDateFromFilename(settings.value.setDateFromFilename)))
 watch(() => settings.value.closeToTray, persist(() => ConfigManager.SetCloseToTray(settings.value.closeToTray)))
@@ -283,6 +287,13 @@ watch(() => settings.value.uploadThreads, async (_newValue) => {
             v-model="settings.deleteFromHost"
             title="Move originals to the Recycle Bin"
             description="Once a file is uploaded, the copy on this computer is removed."
+            destructive
+          />
+          <ToggleRow
+            v-model="settings.permanentDelete"
+            title="Delete originals permanently"
+            description="Skips the Recycle Bin, so deleted files can't be recovered. Needs the option above turned on."
+            :disabled="!settings.deleteFromHost"
             destructive
           />
         </div>

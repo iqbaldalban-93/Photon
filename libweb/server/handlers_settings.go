@@ -27,6 +27,7 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 	body.Selected = current.Selected
 	if !isLoopbackRequest(r) {
 		body.DeleteFromHost = current.DeleteFromHost
+		body.PermanentDelete = current.PermanentDelete
 		body.DisableUnsupportedFilesFilter = current.DisableUnsupportedFilesFilter
 		body.Proxy = current.Proxy
 	}

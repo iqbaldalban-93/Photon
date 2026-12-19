@@ -178,7 +178,7 @@ func (m *Manager) uploadFile(ctx context.Context, dep workerDeps, filePath strin
 		}
 		if mediaKey != "" {
 			if cfg.DeleteFromHost {
-				if rmErr := hostdelete.Trash(filePath); rmErr != nil {
+				if rmErr := hostdelete.Delete(filePath, cfg.PermanentDelete); rmErr != nil {
 					return mediaKey, 0, fmt.Errorf("file exists in library but failed to delete local copy: %w", rmErr)
 				}
 			}
@@ -206,7 +206,9 @@ func (m *Manager) uploadFile(ctx context.Context, dep workerDeps, filePath strin
 		SHA1B64:         sha1B64,
 		UploadTimestamp: uploadTimestamp,
 		DeleteFromHost:  cfg.DeleteFromHost,
-		DeleteFile:      hostdelete.Trash,
+		DeleteFile: func(p string) error {
+			return hostdelete.Delete(p, cfg.PermanentDelete)
+		},
 	})
 	if err != nil {
 		return "", 0, err

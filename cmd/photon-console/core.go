@@ -243,6 +243,7 @@ func (c *core) toggles() map[string][]toggle {
 			{"Upload duplicates too", "Skips the duplicate check and sends everything.", func() bool { return cfg().ForceUpload }, cm.SetForceUpload},
 			{"Try unsupported file types", "Sends files Google Photos may reject.", func() bool { return cfg().DisableUnsupportedFilesFilter }, cm.SetDisableUnsupportedFilesFilter},
 			{"Move originals to the Recycle Bin", "Once a file is uploaded, the copy on this computer is moved to the trash.", func() bool { return cfg().DeleteFromHost }, cm.SetDeleteFromHost},
+			{"Delete originals permanently", "Only applies when the option above is on. Skips the Recycle Bin, so deleted files cannot be recovered.", func() bool { return cfg().PermanentDelete }, cm.SetPermanentDelete},
 		},
 		"App": {
 			{"Notify me when uploads finish", "Shows a system notification once every batch is done.", func() bool { return cfg().NotifyOnComplete }, cm.SetNotifyOnComplete},

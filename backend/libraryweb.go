@@ -48,6 +48,7 @@ func photosBridge() *configx.Bridge {
 				ForceUpload:                   c.ForceUpload,
 				UploadThreads:                 c.UploadThreads,
 				DeleteFromHost:                c.DeleteFromHost,
+				PermanentDelete:               c.PermanentDelete,
 				DisableUnsupportedFilesFilter: c.DisableUnsupportedFilesFilter,
 				SetDateFromFilename:           c.SetDateFromFilename,
 				ExcludePattern:                c.ExcludePattern,
@@ -66,6 +67,7 @@ func photosBridge() *configx.Bridge {
 					c.UploadThreads = min(p.UploadThreads, maxUploadThreads)
 				}
 				c.DeleteFromHost = p.DeleteFromHost
+				c.PermanentDelete = p.PermanentDelete
 				c.DisableUnsupportedFilesFilter = p.DisableUnsupportedFilesFilter
 				c.SetDateFromFilename = p.SetDateFromFilename
 				c.ExcludePattern = p.ExcludePattern

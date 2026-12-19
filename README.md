@@ -20,7 +20,7 @@ Photon is a base on [gotohp](https://github.com/xob0t/gotohp) by xob0t, with man
   taken, not the file date
 - Failed files are retried once automatically 10 seconds after the batch ends (optional)
 - Uploads started while another batch is running are queued and run one after another
-- "Move originals to the Recycle Bin" (Delete from host) moves files to the Recycle Bin / Trash instead of deleting them. If the trash can't be used (e.g. no `gio` on Linux, or a file on another macOS volume) the file is kept and a warning is shown
+- "Move originals to the Recycle Bin" (Delete from host) moves files to the Recycle Bin / Trash instead of deleting them. Turn on "Delete originals permanently" as well to skip the Recycle Bin and delete the file for good (it can't be recovered). If the trash can't be used (e.g. no `gio` on Linux, or a file on another macOS volume) the file is kept and a warning is shown
 - Pause, resume, and cancel uploads; an upload batch interrupted by closing the app can be resumed on the next launch
 - Optional proxy, and "Keep running in the tray" so closing the window leaves uploads going
 - Watched folders: files that appear in a watched directory upload automatically
