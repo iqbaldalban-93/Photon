@@ -270,7 +270,7 @@ async function onAccountChanged(info, { force = false } = {}) {
   S.switching = true;
   try {
     const hadAccount = !!(cur && cur.account);
-    closeViewer();
+    closeViewer(true);
     S.selection.clear();
     S.items = [];
     S.total = 0;
@@ -300,8 +300,76 @@ async function refreshState() {
 
 const MEDIA_ROUTES = { photos: "photo", videos: "video" };
 
+// Address format:  #/<view>[/<arg>][?v=<mediaKey>]
+// The part before "?" picks the page (sidebar menu); "?v=" opens that photo/video in the player.
+function splitHash() {
+  const raw = location.hash.replace(/^#\/?/, "");
+  const q = raw.indexOf("?");
+  const path = q < 0 ? raw : raw.slice(0, q);
+  const v = q < 0 ? "" : (new URLSearchParams(raw.slice(q + 1)).get("v") || "");
+  return { path, v };
+}
+
+function itemURL(it) {
+  const path = splitHash().path || "library";
+  return location.origin + location.pathname + "#/" + path + "?v=" + encodeURIComponent(it.mediaKey);
+}
+
+// Keeps the address bar in step with the open player (one history entry per player session).
+function syncViewerHash() {
+  const vw = S.viewer;
+  const it = vw && vw.list[vw.idx];
+  if (!it) return;
+  const { path, v } = splitHash();
+  if (v === it.mediaKey) return;
+  const url = "#/" + path + "?v=" + encodeURIComponent(it.mediaKey);
+  if (v) history.replaceState(null, "", url);
+  else { history.pushState(null, "", url); S.viewerPushed = true; }
+}
+
+function cleanupViewerHash() {
+  const { path, v } = splitHash();
+  if (!v) return;
+  if (S.viewerPushed) history.back();
+  else history.replaceState(null, "", "#/" + path);
+}
+
+function syncViewerFromHash(v) {
+  if (!v) { if (S.viewer) closeViewer(true); return; }
+  if (S.viewer && S.viewer.list[S.viewer.idx] && S.viewer.list[S.viewer.idx].mediaKey === v) return;
+  const idx = S.items.findIndex(x => x.mediaKey === v);
+  if (idx >= 0) {
+    if (S.viewer) jumpTo(idx);
+    else openViewer(idx);
+  } else {
+    S.pendingView = v;
+    openPendingViewer();
+  }
+}
+
+async function openPendingViewer() {
+  const key = S.pendingView;
+  if (!key) return;
+  const find = () => S.items.findIndex(x => x.mediaKey === key);
+  let idx = find();
+  if (idx < 0) {
+    while (S.fetchingAll) await new Promise(r => setTimeout(r, 100));
+    await ensureAllItems();
+    idx = find();
+  }
+  if (S.pendingView !== key) return;
+  S.pendingView = "";
+  if (idx >= 0) { if (!S.viewer) openViewer(idx); }
+  else {
+    toast("That item isn't in this view", "err");
+    if (splitHash().v === key) history.replaceState(null, "", "#/" + splitHash().path);
+  }
+}
+
 function route() {
-  const hash = location.hash.replace(/^#\/?/, "");
+  const { path: hash, v: viewKey } = splitHash();
+  S.basePath = hash;
+  S.pendingView = viewKey;
   const [view, arg] = hash.split("/");
   S.route = { view: view || "library", arg: arg ? decodeURIComponent(arg) : "" };
   const watchView = view === "watched" || view === "unwatched" ? view : "";
@@ -421,7 +489,11 @@ let hashListenerAdded = false;
 function addHashListener() {
   if (hashListenerAdded) return;
   hashListenerAdded = true;
-  window.addEventListener("hashchange", route);
+  window.addEventListener("hashchange", () => {
+    const { path, v } = splitHash();
+    if (S.basePath !== undefined && path === S.basePath) syncViewerFromHash(v);
+    else route();
+  });
 }
 
 const RECENT_FILTERS = [
@@ -752,6 +824,7 @@ async function loadItems(append = false) {
     S.total = data.total;
     S.offset = S.items.length;
     drawGrid(append ? prevCount : 0);
+    if (!append && S.pendingView) openPendingViewer();
   } catch (e) {
     toast(e.message, "err");
   } finally {
@@ -997,7 +1070,7 @@ function renderViewerAlbumBar(it) {
     if (x) { removeFromAlbumInViewer(it, x.dataset.key); return; }
     const b = e.target.closest(".vchip");
     if (!b) return;
-    closeViewer();
+    closeViewer(true);
     nav("albums", b.dataset.key);
   });
   row.appendChild(bar);
@@ -1234,6 +1307,20 @@ function buildCtxEntries(tile, key) {
   if (one && !S.duplicatesView) {
     E.push({ label: isVideo(one) ? "Play" : "Open", icon: isVideo(one) ? ICONS.video : ICONS.photo,
       run: () => { const idx = S.items.indexOf(one); if (idx >= 0) openViewer(idx); } });
+    E.push({ label: "Open in new tab", icon: ICONS.right,
+      run: () => { window.open(itemURL(one), "_blank", "noopener"); } });
+    E.push({ label: "Copy link", icon: ICONS.download,
+      run: async () => {
+        const url = itemURL(one);
+        try { await navigator.clipboard.writeText(url); }
+        catch {
+          const ta = document.createElement("textarea");
+          ta.value = url; document.body.appendChild(ta); ta.select();
+          try { document.execCommand("copy"); } catch { }
+          ta.remove();
+        }
+        toast("Link copied", "ok", 1800);
+      } });
   }
   const allFav = items.every(it => it.isFavorite);
   E.push({ label: allFav ? `Remove${these} from favorites` : `Add${these} to favorites`, icon: ICONS.star, run: async () => {
@@ -1819,11 +1906,14 @@ function stopActiveHls() {
   }
 }
 
-function closeViewer() {
+function closeViewer(keepHash) {
+  const had = !!S.viewer;
   S.viewer = null;
   stopActiveHls();
   document.getElementById("viewer")?.remove();
   document.removeEventListener("keydown", viewerKeys);
+  if (had && keepHash !== true) cleanupViewerHash();
+  S.viewerPushed = false;
   if (S.watchedDirty) {
     S.watchedDirty = false;
     if (S.route.view === "library" && !S.duplicatesView && (S.filter === "watched" || S.filter === "unwatched")) loadItems();
@@ -2303,6 +2393,7 @@ function drawViewer() {
   }
 
   wireViewerGestures(el, isVideo);
+  syncViewerHash();
 
   el.querySelector("#close").addEventListener("click", closeViewer);
   el.querySelector("#vPrev")?.addEventListener("click", () => stepViewer(-1));
@@ -3530,7 +3621,7 @@ function stopTimers() {
 
 function render() {
   S.watchedDirty = false;
-  closeViewer();
+  closeViewer(true);
   const contentFns = {
     library: renderLibrary,
     albums: renderAlbums,
