@@ -9,6 +9,8 @@ import { Label } from '@/components/ui/label'
 import SectionCard from '../components/app/SectionCard.vue'
 import HintTip from '../components/app/HintTip.vue'
 import ToggleRow from '../components/app/ToggleRow.vue'
+import { Select, SelectContent, SelectTrigger, SelectValue } from '../components/ui/select'
+import SelectItem from '../components/ui/CustomSelectItem.vue'
 import { AppWindow, Copy, Database, ExternalLink, Globe, ImageUp, ListChecks, Zap } from '@lucide/vue'
 
 import {
@@ -167,6 +169,15 @@ watch(() => settings.value.useQuota, persist(() => ConfigManager.SetUseQuota(set
 watch(() => settings.value.saver, persist(() => ConfigManager.SetSaver(settings.value.saver)))
 watch(() => settings.value.recursive, persist(() => ConfigManager.SetRecursive(settings.value.recursive)))
 watch(() => settings.value.forceUpload, persist(() => ConfigManager.SetForceUpload(settings.value.forceUpload)))
+type OriginalsMode = 'keep' | 'trash' | 'delete'
+const originalsMode = computed<OriginalsMode>({
+    get: () => !settings.value.deleteFromHost ? 'keep' : settings.value.permanentDelete ? 'delete' : 'trash',
+    set: (mode) => {
+        settings.value.deleteFromHost = mode !== 'keep'
+        settings.value.permanentDelete = mode === 'delete'
+    }
+})
+
 watch(() => settings.value.deleteFromHost, persist(() => ConfigManager.SetDeleteFromHost(settings.value.deleteFromHost)))
 watch(() => settings.value.permanentDelete, persist(() => ConfigManager.SetPermanentDelete(settings.value.permanentDelete)))
 watch(() => settings.value.disableUnsupportedFilesFilter, persist(() => ConfigManager.SetDisableUnsupportedFilesFilter(settings.value.disableUnsupportedFilesFilter)))
@@ -283,19 +294,43 @@ watch(() => settings.value.uploadThreads, async (_newValue) => {
             title="Try unsupported file types"
             description="Sends files Google Photos may reject."
           />
-          <ToggleRow
-            v-model="settings.deleteFromHost"
-            title="Move originals to the Recycle Bin"
-            description="Once a file is uploaded, the copy on this computer is removed."
-            destructive
-          />
-          <ToggleRow
-            v-model="settings.permanentDelete"
-            title="Delete originals permanently"
-            description="Skips the Recycle Bin, so deleted files can't be recovered. Needs the option above turned on."
-            :disabled="!settings.deleteFromHost"
-            destructive
-          />
+          <div class="flex items-center justify-between gap-4 py-2.5">
+            <div class="flex min-w-0 items-center gap-1.5">
+              <Label class="text-[13.5px] leading-tight">After uploading, original files</Label>
+              <HintTip text="What happens to the copy on this computer once it is safely in Google Photos. Permanent delete skips the Recycle Bin and can't be undone." />
+            </div>
+            <Select
+              :model-value="originalsMode"
+              @update:model-value="(v: unknown) => (originalsMode = v as OriginalsMode)"
+            >
+              <SelectTrigger
+                class="w-[190px] shrink-0"
+                :class="originalsMode === 'delete' ? 'text-destructive' : ''"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem
+                  value="keep"
+                  class="text-[13px]"
+                >
+                  Keep them
+                </SelectItem>
+                <SelectItem
+                  value="trash"
+                  class="text-[13px]"
+                >
+                  Move to Recycle Bin
+                </SelectItem>
+                <SelectItem
+                  value="delete"
+                  class="text-[13px] text-destructive"
+                >
+                  Delete permanently
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       </SectionCard>
 
