@@ -307,6 +307,7 @@ function route() {
   const watchView = view === "watched" || view === "unwatched" ? view : "";
   const mediaView = MEDIA_ROUTES[view] || "";
   const recentView = view === "recent";
+  const dupView = view === "duplicates";
   if (S.mediaRoute && !mediaView && S.filter === S.mediaRoute) S.filter = "all";
   S.mediaRoute = mediaView;
   if (recentView) {
@@ -326,7 +327,14 @@ function route() {
   } else if (S.filter === "watched" || S.filter === "unwatched" || /^recent\d+$/.test(S.filter)) {
     S.filter = "all";
   }
-  if (S.route.view !== "library" && S.duplicatesView) {
+  if (dupView) {
+    if (!S.duplicatesView) {
+      S.duplicateReturnFilter = S.filter;
+      S.duplicatesView = true;
+    }
+    S.filter = "all";
+    S.route = { view: "library", arg: "" };
+  } else if (S.duplicatesView) {
     S.duplicatesView = false;
     S.filter = S.duplicateReturnFilter;
   }
@@ -464,10 +472,10 @@ function renderShell(content) {
   const shell = h(`
   <div class="shell">
     <aside class="sidebar">
-      <div class="brand">
+      <a class="brand" href="#/library" aria-label="Photon - Library">
         <img src="/favicon.svg" alt="">
         <div><b>Photon</b><small>Google Photos console</small></div>
-      </div>
+      </a>
       <div id="nav"></div>
       <div class="spacer"></div>
       <div class="sync-card" id="syncCard"></div>
@@ -526,8 +534,12 @@ function renderShell(content) {
       : (v === "photos" || v === "videos") ? (!S.duplicatesView && S.route.media === MEDIA_ROUTES[v])
       : v === "recent" ? (!S.duplicatesView && !!S.route.recent)
       : (v === "library" ? (S.route.view === "library" && !S.duplicatesView && !S.route.watch && !S.route.media && !S.route.recent) : S.route.view === v);
-    const b = h(`<button class="nav-item ${active ? "active" : ""}" data-nav="${v}" ${active ? 'aria-current="page"' : ""}>${icon}<span>${label}</span>${badge !== "" ? `<span class="badge">${badge}</span>` : ""}</button>`);
-    b.addEventListener("click", () => {
+    const href = "#/" + v + (v === "recent" ? "/" + (S.recentDays || "7") : "");
+    const b = h(`<a class="nav-item ${active ? "active" : ""}" href="${href}" data-nav="${v}" draggable="false" ${active ? 'aria-current="page"' : ""}>${icon}<span>${label}</span>${badge !== "" ? `<span class="badge">${badge}</span>` : ""}</a>`);
+    b.addEventListener("click", (e) => {
+      // Ctrl/Cmd/Shift/middle click: let the browser open it in a new tab/window.
+      if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
       if (v === "duplicates" || (v === "library" && S.duplicatesView)) { toggleDuplicates(); return; }
       if (v === "recent") { nav("recent", S.recentDays || "7"); return; }
       nav(v);
@@ -641,17 +653,9 @@ function renderSyncCard(el) {
 }
 
 function toggleDuplicates() {
-  S.selection.clear();
-  if (S.duplicatesView) {
-    S.duplicatesView = false;
-    S.filter = S.duplicateReturnFilter;
-  } else {
-    S.duplicateReturnFilter = (S.filter === "watched" || S.filter === "unwatched" || S.route.media || S.route.recent) ? "all" : S.filter;
-    S.filter = "all";
-    S.duplicatesView = true;
-  }
-  if (S.route.view !== "library" || S.route.watch || S.route.media || S.route.recent) location.hash = "/library";
-  else render();
+  const target = S.duplicatesView ? "/library" : "/duplicates";
+  if (location.hash.replace(/^#/, "") === target) route();
+  else location.hash = target;
 }
 
 function renderLibrary(content, titleEl) {
