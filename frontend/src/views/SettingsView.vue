@@ -244,7 +244,7 @@ watch(() => settings.value.uploadThreads, async (_newValue) => {
                 class="cursor-pointer"
                 :disabled="settings.uploadThreads <= 1"
               />
-              <NumberFieldInput class="h-9 w-[84px]" />
+              <NumberFieldInput class="h-9 w-36" />
               <NumberFieldIncrement class="cursor-pointer" />
             </NumberFieldContent>
           </NumberField>
@@ -267,7 +267,7 @@ watch(() => settings.value.uploadThreads, async (_newValue) => {
                 class="cursor-pointer"
                 :disabled="!settings.uploadLimitKBps"
               />
-              <NumberFieldInput class="h-9 w-[84px]" />
+              <NumberFieldInput class="h-9 w-36" />
               <NumberFieldIncrement class="cursor-pointer" />
             </NumberFieldContent>
           </NumberField>
@@ -290,7 +290,7 @@ watch(() => settings.value.uploadThreads, async (_newValue) => {
                 class="cursor-pointer"
                 :disabled="!settings.downloadLimitKBps"
               />
-              <NumberFieldInput class="h-9 w-[84px]" />
+              <NumberFieldInput class="h-9 w-36" />
               <NumberFieldIncrement class="cursor-pointer" />
             </NumberFieldContent>
           </NumberField>
