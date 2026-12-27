@@ -12,6 +12,7 @@ Photon is a base on [gotohp](https://github.com/xob0t/gotohp) by xob0t, with man
 - Album targeting: no album, a new album, or an existing album (listed with its item count)
 - Activity tab with real-time upload progress, speed and ETA
 - Configurable upload threads, lowered automatically when the connection is struggling
+- Optional upload and download speed limits (Settings > Speed)
 - Individual files or directories uploads, with optional recursive scanning
 - Skips files already present in your account
 - Local upload history: already-uploaded files are skipped offline and
