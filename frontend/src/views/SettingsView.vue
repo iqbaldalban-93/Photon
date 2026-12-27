@@ -36,6 +36,8 @@ interface Settings {
     autoRetryFailed: boolean
     useExifDate: boolean
     uploadThreads: number
+    uploadLimitKBps: number
+    downloadLimitKBps: number
 }
 
 const settings = ref<Settings>({
@@ -52,7 +54,9 @@ const settings = ref<Settings>({
     notifyOnComplete: true,
     autoRetryFailed: true,
     useExifDate: true,
-    uploadThreads: 0
+    uploadThreads: 0,
+    uploadLimitKBps: 0,
+    downloadLimitKBps: 0
 })
 const isHydrating = ref(true)
 
@@ -141,7 +145,9 @@ onMounted(async () => {
             notifyOnComplete: config.notifyOnComplete ?? true,
             autoRetryFailed: config.autoRetryFailed ?? true,
             useExifDate: config.useExifDate ?? true,
-            uploadThreads: config.uploadThreads || 1
+            uploadThreads: config.uploadThreads || 1,
+            uploadLimitKBps: config.uploadLimitKBps || 0,
+            downloadLimitKBps: config.downloadLimitKBps || 0
         }
         await refreshHistoryCount()
     } catch (error) {
@@ -186,6 +192,10 @@ watch(() => settings.value.closeToTray, persist(() => ConfigManager.SetCloseToTr
 watch(() => settings.value.notifyOnComplete, persist(() => ConfigManager.SetNotifyOnComplete(settings.value.notifyOnComplete)))
 watch(() => settings.value.autoRetryFailed, persist(() => ConfigManager.SetAutoRetryFailed(settings.value.autoRetryFailed)))
 watch(() => settings.value.useExifDate, persist(() => ConfigManager.SetUseExifDate(settings.value.useExifDate)))
+
+// An emptied field gives undefined, which means no limit.
+watch(() => settings.value.uploadLimitKBps, persist(() => ConfigManager.SetUploadLimitKBps(settings.value.uploadLimitKBps || 0)))
+watch(() => settings.value.downloadLimitKBps, persist(() => ConfigManager.SetDownloadLimitKBps(settings.value.downloadLimitKBps || 0)))
 
 watch(libraryEnabled, async (enabled) => {
     if (isHydrating.value) return
@@ -233,6 +243,52 @@ watch(() => settings.value.uploadThreads, async (_newValue) => {
               <NumberFieldDecrement
                 class="cursor-pointer"
                 :disabled="settings.uploadThreads <= 1"
+              />
+              <NumberFieldInput class="h-9 w-[84px]" />
+              <NumberFieldIncrement class="cursor-pointer" />
+            </NumberFieldContent>
+          </NumberField>
+        </div>
+        <div class="flex items-center justify-between gap-4 pt-2.5">
+          <div class="flex min-w-0 items-center gap-1.5">
+            <Label class="text-[13.5px] leading-tight">Upload limit (KB/s)</Label>
+            <HintTip text="Top speed for everything the app sends. 0 means no limit. 1024 KB/s is 1 MB/s." />
+          </div>
+          <NumberField
+            v-model="settings.uploadLimitKBps"
+            :min="0"
+            :step="128"
+            :step-snapping="false"
+            :format-options="{ useGrouping: false, maximumFractionDigits: 0 }"
+            class="flex shrink-0 items-center gap-1"
+          >
+            <NumberFieldContent>
+              <NumberFieldDecrement
+                class="cursor-pointer"
+                :disabled="!settings.uploadLimitKBps"
+              />
+              <NumberFieldInput class="h-9 w-[84px]" />
+              <NumberFieldIncrement class="cursor-pointer" />
+            </NumberFieldContent>
+          </NumberField>
+        </div>
+        <div class="flex items-center justify-between gap-4 pt-2.5">
+          <div class="flex min-w-0 items-center gap-1.5">
+            <Label class="text-[13.5px] leading-tight">Download limit (KB/s)</Label>
+            <HintTip text="Top speed for account sync and the browser library. 0 means no limit. 1024 KB/s is 1 MB/s." />
+          </div>
+          <NumberField
+            v-model="settings.downloadLimitKBps"
+            :min="0"
+            :step="128"
+            :step-snapping="false"
+            :format-options="{ useGrouping: false, maximumFractionDigits: 0 }"
+            class="flex shrink-0 items-center gap-1"
+          >
+            <NumberFieldContent>
+              <NumberFieldDecrement
+                class="cursor-pointer"
+                :disabled="!settings.downloadLimitKBps"
               />
               <NumberFieldInput class="h-9 w-[84px]" />
               <NumberFieldIncrement class="cursor-pointer" />
