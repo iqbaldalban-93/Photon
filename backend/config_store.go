@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"app/internal/fsx"
+	"app/internal/netlimit"
 	"app/internal/proxyurl"
 
 	"github.com/knadh/koanf/parsers/yaml"
@@ -67,6 +68,7 @@ func setConfig(mutate func(*Config)) error {
 		determineConfigPath()
 	}
 	configPtr.Store(&c)
+	netlimit.Set(c.UploadLimitKBps, c.DownloadLimitKBps)
 	return writeConfigFile(c)
 }
 
@@ -125,6 +127,14 @@ func (g *ConfigManager) SetUploadThreads(uploadThreads int) {
 	}
 	uploadThreads = min(uploadThreads, maxUploadThreads)
 	saveSet(func(c *Config) { c.UploadThreads = uploadThreads })
+}
+
+func (g *ConfigManager) SetUploadLimitKBps(kbps int) {
+	saveSet(func(c *Config) { c.UploadLimitKBps = max(kbps, 0) })
+}
+
+func (g *ConfigManager) SetDownloadLimitKBps(kbps int) {
+	saveSet(func(c *Config) { c.DownloadLimitKBps = max(kbps, 0) })
 }
 
 func (g *ConfigManager) SetSetDateFromFilename(v bool) {
@@ -247,6 +257,7 @@ func LoadConfig() error {
 	}
 	configReadErr = readErr
 	configPtr.Store(&cfg)
+	netlimit.Set(cfg.UploadLimitKBps, cfg.DownloadLimitKBps)
 	configLoaded.Store(true)
 	return readErr
 }
