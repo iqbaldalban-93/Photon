@@ -9,6 +9,8 @@ type Config struct {
 	Recursive                     bool            `json:"recursive" koanf:"recursive"`
 	ForceUpload                   bool            `json:"forceUpload" koanf:"force_upload"`
 	UploadThreads                 int             `json:"uploadThreads" koanf:"upload_threads"`
+	UploadLimitKBps               int             `json:"uploadLimitKBps" koanf:"upload_limit_kbps"`
+	DownloadLimitKBps             int             `json:"downloadLimitKBps" koanf:"download_limit_kbps"`
 	DeleteFromHost                bool            `json:"deleteFromHost" koanf:"delete_from_host"`
 	PermanentDelete               bool            `json:"permanentDelete" koanf:"permanent_delete"`
 	DisableUnsupportedFilesFilter bool            `json:"disableUnsupportedFilesFilter" koanf:"disable_unsupported_files_filter"`
