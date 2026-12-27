@@ -142,6 +142,8 @@ export class Config {
     "recursive": boolean;
     "forceUpload": boolean;
     "uploadThreads": number;
+    "uploadLimitKBps": number;
+    "downloadLimitKBps": number;
     "deleteFromHost": boolean;
     "permanentDelete": boolean;
     "disableUnsupportedFilesFilter": boolean;
@@ -185,6 +187,12 @@ export class Config {
         }
         if (!("uploadThreads" in $$source)) {
             this["uploadThreads"] = 0;
+        }
+        if (!("uploadLimitKBps" in $$source)) {
+            this["uploadLimitKBps"] = 0;
+        }
+        if (!("downloadLimitKBps" in $$source)) {
+            this["downloadLimitKBps"] = 0;
         }
         if (!("deleteFromHost" in $$source)) {
             this["deleteFromHost"] = false;
