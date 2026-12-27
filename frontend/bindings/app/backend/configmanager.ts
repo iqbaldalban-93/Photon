@@ -81,6 +81,10 @@ export function SetForceUpload(forceUpload: boolean): $CancellablePromise<void> 
     return $Call.ByID(2189240988, forceUpload);
 }
 
+export function SetDownloadLimitKBps(kbps: number): $CancellablePromise<void> {
+    return $Call.ByID(1090901617, kbps);
+}
+
 export function SetLibraryWebEnabled(enabled: boolean): $CancellablePromise<$models.LibraryWebStatus> {
     return $Call.ByID(3710646350, enabled).then(($result: any) => {
         return $$createType1($result);
@@ -121,6 +125,10 @@ export function SetSelected(email: string): $CancellablePromise<void> {
 
 export function SetSetDateFromFilename(v: boolean): $CancellablePromise<void> {
     return $Call.ByID(1731635347, v);
+}
+
+export function SetUploadLimitKBps(kbps: number): $CancellablePromise<void> {
+    return $Call.ByID(1075694418, kbps);
 }
 
 export function SetUploadThreads(uploadThreads: number): $CancellablePromise<void> {
