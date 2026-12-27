@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"app/internal/netlimit"
 	"app/internal/proxyurl"
 )
 
@@ -21,6 +22,7 @@ type ClientOptions struct {
 
 func NewClientWithProxy(proxyURLStr string, opts ClientOptions) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = netlimit.Dial(transport.DialContext)
 
 	maxConns := opts.MaxConnsPerHost
 	if maxConns <= 0 {
