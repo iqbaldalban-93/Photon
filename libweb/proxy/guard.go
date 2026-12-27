@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"app/internal/netlimit"
 	"context"
 	"errors"
 	"fmt"
@@ -177,7 +178,7 @@ func NewMediaClient() *http.Client {
 	}
 	transport := &http.Transport{
 		Proxy:                 nil,
-		DialContext:           dialer.DialContext,
+		DialContext:           netlimit.Dial(dialer.DialContext),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          64,
 		MaxIdleConnsPerHost:   8,
