@@ -337,7 +337,7 @@ func safeBase(name, fallback string) string {
 func (e *Engine) processItem(ctx context.Context, wid int, it Item) {
 	targets := e.missingTargets(it)
 	if len(targets) == 0 {
-		e.update(func(s *Status) { s.Finished++ })
+		e.update(func(s *Status) { s.Finished++; s.Existed++ })
 		return
 	}
 	name := it.FileName
@@ -348,7 +348,7 @@ func (e *Engine) processItem(ctx context.Context, wid int, it Item) {
 	dir := filepath.Join(e.cfg.TempDir, safeBase(it.MediaKey, "item"))
 	defer func() { _ = os.RemoveAll(dir) }()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		e.fail(it, name, err)
+		e.fail(it, name, err, true)
 		return
 	}
 	tmp := filepath.Join(dir, safeBase(name, "file.bin"))
@@ -357,7 +357,7 @@ func (e *Engine) processItem(ctx context.Context, wid int, it Item) {
 		e.setWorker(wid, func(w *FileState) { w.Step, w.Done, w.Total = "downloading", done, total })
 	})
 	if err != nil {
-		e.fail(it, name, fmt.Errorf("download: %w", err))
+		e.fail(it, name, fmt.Errorf("download: %w", err), true)
 		return
 	}
 	if dlName != "" {
@@ -367,7 +367,7 @@ func (e *Engine) processItem(ctx context.Context, wid int, it Item) {
 	e.setWorker(wid, func(w *FileState) { *w = FileState{MediaKey: it.MediaKey, FileName: name, Step: "hashing"} })
 	sum, err := hashFile(ctx, tmp)
 	if err != nil {
-		e.fail(it, name, fmt.Errorf("hash: %w", err))
+		e.fail(it, name, fmt.Errorf("hash: %w", err), true)
 		return
 	}
 
@@ -376,7 +376,7 @@ func (e *Engine) processItem(ctx context.Context, wid int, it Item) {
 		ts = it.TimestampMS / 1000
 	}
 
-	anyFailed := false
+	anyFailed, anyCopied := false, false
 	src := e.cfg.Source.Account()
 	for _, t := range targets {
 		if ctx.Err() != nil {
@@ -403,37 +403,41 @@ func (e *Engine) processItem(ctx context.Context, wid int, it Item) {
 			})
 			if uerr != nil {
 				if ctx.Err() == nil {
+					e.fail(it, name, fmt.Errorf("upload to %s: %w", tacc, uerr), !anyFailed)
 					anyFailed = true
-					e.fail(it, name, fmt.Errorf("upload to %s: %w", tacc, uerr))
 				}
 				continue
 			}
 			rec.Outcome, rec.TargetMediaKey = OutcomeUploaded, key
 		}
 		if herr := e.cfg.History.Record(rec); herr != nil {
+			e.fail(it, name, fmt.Errorf("could not save history for %s: %w", tacc, herr), !anyFailed)
 			anyFailed = true
-			e.fail(it, name, fmt.Errorf("could not save history for %s: %w", tacc, herr))
 			continue
 		}
+		anyCopied = anyCopied || rec.Outcome == OutcomeUploaded
+	}
+	if ctx.Err() == nil && !anyFailed {
+		// Counts are per file, not per upload, so they add up to Finished.
 		e.update(func(s *Status) {
-			if rec.Outcome == OutcomeUploaded {
+			s.Finished++
+			if anyCopied {
 				s.Copied++
 			} else {
 				s.Existed++
 			}
 		})
 	}
-	if ctx.Err() == nil && !anyFailed {
-		e.update(func(s *Status) { s.Finished++ })
-	}
 }
 
-func (e *Engine) fail(it Item, name string, err error) {
+func (e *Engine) fail(it Item, name string, err error, count bool) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
 	e.update(func(s *Status) {
-		s.Failed++
+		if count {
+			s.Failed++
+		}
 		s.Failures = append(s.Failures, Failure{MediaKey: it.MediaKey, FileName: name, Error: err.Error()})
 		if len(s.Failures) > maxFailuresKept {
 			s.Failures = s.Failures[len(s.Failures)-maxFailuresKept:]

@@ -177,6 +177,10 @@ function fileProgress(done: number, total: number) {
               </div>
             </div>
 
+            <p class="text-[12px] text-muted-foreground">
+              All numbers count files, not uploads. “Done before” files were synced earlier and are not in the total.
+            </p>
+
             <ul
               v-if="syncStatus.active?.length"
               class="flex flex-col gap-2"

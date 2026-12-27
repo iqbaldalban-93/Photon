@@ -94,7 +94,7 @@ func countSyncHistory() int64 {
 		return 0
 	}
 	var n int64
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sync_history`).Scan(&n); err != nil {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM (SELECT DISTINCT source, media_key FROM sync_history)`).Scan(&n); err != nil {
 		return 0
 	}
 	return n

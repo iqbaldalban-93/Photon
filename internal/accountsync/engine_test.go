@@ -100,7 +100,7 @@ func TestSyncsAllAndCleansTemp(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := e.Status()
-	if s.Phase != PhaseDone || s.Copied != 6 || s.Finished != 3 || s.Failed != 0 {
+	if s.Phase != PhaseDone || s.Copied != 3 || s.Finished != 3 || s.Failed != 0 {
 		t.Fatalf("bad status %+v", s)
 	}
 	for k, n := range src.downloads {
@@ -142,7 +142,7 @@ func TestFailedTargetRetriedOnlyForThatTarget(t *testing.T) {
 	e, _ := New(Config{Source: src, Targets: []Target{good, bad}, History: h, TempDir: tmp})
 	_ = e.Run(context.Background())
 	s := e.Status()
-	if s.Failed != 1 || s.Finished != 0 || s.Copied != 1 {
+	if s.Failed != 1 || s.Finished != 0 || s.Copied != 0 {
 		t.Fatalf("status %+v", s)
 	}
 	if !h.Done("src@x.com", "good@x.com", "a") || h.Done("src@x.com", "bad@x.com", "a") {
@@ -154,6 +154,16 @@ func TestFailedTargetRetriedOnlyForThatTarget(t *testing.T) {
 	_ = e2.Run(context.Background())
 	if good.uploads != 1 || bad.uploads != 1 || src2.downloads["a"] != 1 {
 		t.Fatalf("good=%d bad=%d dl=%v", good.uploads, bad.uploads, src2.downloads)
+	}
+}
+
+func TestFileFailingOnEveryTargetCountsOnce(t *testing.T) {
+	src := &fakeSource{items: items()[:1], downloads: map[string]int{}}
+	targets := []Target{&fakeTarget{acct: "t1@x.com", failFor: "a.jpg"}, &fakeTarget{acct: "t2@x.com", failFor: "a.jpg"}}
+	e, _ := New(Config{Source: src, Targets: targets, History: &memHistory{m: map[string]Record{}}, TempDir: filepath.Join(t.TempDir(), "sync")})
+	_ = e.Run(context.Background())
+	if s := e.Status(); s.Failed != 1 || len(s.Failures) != 2 {
+		t.Fatalf("status %+v", s)
 	}
 }
 
