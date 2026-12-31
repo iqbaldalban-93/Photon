@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +27,7 @@ type UploadManager struct {
 
 	skipMu  sync.Mutex
 	skipSet map[string]bool
+	active  map[string]context.CancelFunc
 
 	resume resumebatch.Tracker
 
@@ -66,23 +69,44 @@ func NewUploadManager(app AppInterface) *UploadManager {
 }
 
 func (m *UploadManager) Cancel() {
+	// One lock for both, so anything still queued afterwards was added after the cancel.
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.cancel != nil && !m.canceled {
 		close(m.cancel)
 		m.canceled = true
 	}
-	m.mu.Unlock()
 
 	m.queueMu.Lock()
 	m.queue = nil
+	if m.running { // idle: the resume file holds an earlier run's unfinished upload
+		m.saveQueue()
+	}
 	m.queueMu.Unlock()
 }
 
+// saveQueue copies the queue into the resume file. Needs queueMu.
+func (m *UploadManager) saveQueue() {
+	pending := make([]resumebatch.Pending, 0, len(m.queue))
+	for _, q := range m.queue {
+		pending = append(pending, resumebatch.Pending{Paths: slices.Clone(q.Paths), Album: q.Album, Dedupe: q.AlwaysDedupe})
+	}
+	m.resume.SetQueue(resumeFilePath(), pending)
+}
+
 func (m *UploadManager) enqueue(app AppInterface, paths []string, albumTarget string, alwaysDeduplicate bool) {
+	emitQueued(app, m.push(paths, albumTarget, alwaysDeduplicate), paths)
+}
+
+func (m *UploadManager) push(paths []string, albumTarget string, alwaysDeduplicate bool) int {
 	m.queueMu.Lock()
+	defer m.queueMu.Unlock()
 	m.queue = append(m.queue, queuedUpload{Paths: paths, Album: albumTarget, AlwaysDedupe: alwaysDeduplicate})
-	position := len(m.queue)
-	m.queueMu.Unlock()
+	m.saveQueue()
+	return len(m.queue)
+}
+
+func emitQueued(app AppInterface, position int, paths []string) {
 	app.EmitEvent(EventUploadQueued, UploadQueuedEvent{Position: position, Total: len(paths), Paths: paths})
 }
 
@@ -99,6 +123,7 @@ func (m *UploadManager) cancelQueuedFile(path string) (bool, int) {
 			if len(m.queue[i].Paths) == 0 {
 				m.queue = append(m.queue[:i], m.queue[i+1:]...)
 			}
+			m.saveQueue()
 			return true, len(m.queue)
 		}
 	}
@@ -134,29 +159,23 @@ func (m *UploadManager) finishBatch(app AppInterface) {
 	m.stopResumeTracking()
 
 	cancelled := m.isCancelled()
+	summary := m.peekChainSummary()
 
 	m.mu.Lock()
-	if next, ok := m.dequeueNext(); ok && !cancelled {
-		m.mu.Unlock()
-		m.startBatch(app, next.Paths, next.Album, next.AlwaysDedupe)
-		return
-	}
-
-	summary := m.peekChainSummary()
-	if !cancelled && summary.failed > 0 && !m.chainRetried && CurrentConfig().AutoRetryFailed {
+	if !cancelled && m.queueLen() == 0 && summary.failed > 0 && !m.chainRetried && CurrentConfig().AutoRetryFailed {
 		m.chainRetried = true
 		failed := m.dropChainFailures()
 		m.mu.Unlock()
 
 		if len(failed) == 0 {
-			m.finalizeChain(app, false)
+			m.startNext(app)
 			return
 		}
 		app.EmitEvent(EventUploadAutoRetry, summary.failed)
 		app.GetLogger().Info(fmt.Sprintf("auto-retrying %d failed file(s) in %v", summary.failed, autoRetryCooldown))
 		time.AfterFunc(autoRetryCooldown, func() {
 			if m.isCancelled() {
-				m.finalizeChain(app, true)
+				m.startNext(app)
 				return
 			}
 			type retryKey struct {
@@ -182,20 +201,46 @@ func (m *UploadManager) finishBatch(app AppInterface) {
 	}
 	m.mu.Unlock()
 
-	m.finalizeChain(app, false)
+	m.startNext(app)
 }
 
-func (m *UploadManager) finalizeChain(app AppInterface, cancelled bool) {
+// startNext starts the oldest queued batch, or ends the chain when there is none.
+// The queue check and running=false share one lock, so upload() cannot add a
+// batch that nobody starts. After a cancel, whatever is queued was added later:
+// it starts a new chain.
+func (m *UploadManager) startNext(app AppInterface) {
 	m.mu.Lock()
-	m.running = false
-	m.chainRetried = false
+	cancelled := m.canceled
+	next, ok := m.dequeueNext()
+	ended := !ok || cancelled
+	var summary batchSummary
+	if ended {
+		summary = m.takeChainSummary()
+		m.chainRetried = false
+	}
+	if !ok {
+		m.running = false
+	} else if cancelled {
+		m.cancel = make(chan struct{})
+		m.canceled = false
+	}
 	m.mu.Unlock()
 
-	summary := m.takeChainSummary()
-	app.EmitEvent(EventUploadStop, nil)
-	if summary.total() > 0 {
-		notifyBatchChainComplete(summary, cancelled || m.isCancelled())
+	if ended {
+		app.EmitEvent(EventUploadStop, nil)
+		if summary.total() > 0 {
+			notifyBatchChainComplete(summary, cancelled)
+		}
 	}
+	if ok {
+		m.startBatch(app, next.Paths, next.Album, next.AlwaysDedupe)
+	}
+}
+
+func (m *UploadManager) queueLen() int {
+	m.queueMu.Lock()
+	defer m.queueMu.Unlock()
+	return len(m.queue)
 }
 
 func (m *UploadManager) addChainSummary(s batchSummary) {
@@ -307,7 +352,26 @@ func (m *UploadManager) SkipFile(path string) {
 		m.skipSet = make(map[string]bool)
 	}
 	m.skipSet[path] = true
+	if cancel := m.active[path]; cancel != nil {
+		cancel()
+	}
 	m.skipMu.Unlock()
+}
+
+// track remembers how to stop the file a worker is uploading, until the returned
+// function is called.
+func (m *UploadManager) track(path string, cancel context.CancelFunc) func() {
+	m.skipMu.Lock()
+	defer m.skipMu.Unlock()
+	if m.active == nil {
+		m.active = make(map[string]context.CancelFunc)
+	}
+	m.active[path] = cancel
+	return func() {
+		m.skipMu.Lock()
+		defer m.skipMu.Unlock()
+		delete(m.active, path)
+	}
 }
 
 func (m *UploadManager) isSkipRequested(path string) bool {
@@ -316,8 +380,8 @@ func (m *UploadManager) isSkipRequested(path string) bool {
 	return m.skipSet != nil && m.skipSet[path]
 }
 
-func (m *UploadManager) startResumeTracking(targetPaths []string, album string) {
-	m.resume.Start(resumeFilePath(), targetPaths, album)
+func (m *UploadManager) startResumeTracking(targetPaths []string, album string, dedupe bool) {
+	m.resume.Start(resumeFilePath(), targetPaths, album, dedupe)
 }
 
 func (m *UploadManager) markResumeCompleted(paths ...string) {
@@ -326,7 +390,6 @@ func (m *UploadManager) markResumeCompleted(paths ...string) {
 
 func (m *UploadManager) stopResumeTracking() {
 	m.resume.Stop()
-	clearResumableBatch()
 }
 
 const autoRetryCooldown = 10 * time.Second
@@ -342,20 +405,58 @@ func (m *UploadManager) UploadWatched(app AppInterface, paths []string, albumTar
 func (m *UploadManager) upload(app AppInterface, paths []string, albumTarget string, alwaysDeduplicate bool) {
 	m.mu.Lock()
 	if m.running {
+		position := m.push(paths, albumTarget, alwaysDeduplicate)
 		m.mu.Unlock()
-		m.enqueue(app, paths, albumTarget, alwaysDeduplicate)
+		emitQueued(app, position, paths)
 		return
 	}
+	m.beginChain()
+	m.mu.Unlock()
+
+	m.startBatch(app, paths, albumTarget, alwaysDeduplicate)
+}
+
+// beginChain marks the manager busy with a fresh cancel signal. Needs mu.
+func (m *UploadManager) beginChain() {
 	m.running = true
 	m.cancel = make(chan struct{})
 	m.canceled = false
-	m.mu.Unlock()
 
 	m.chainMu.Lock()
 	m.chainSummary = batchSummary{}
 	m.chainMu.Unlock()
+}
 
-	m.startBatch(app, paths, albumTarget, alwaysDeduplicate)
+// ResumeBatches restarts saved batches. All of them enter the queue before the
+// first one starts, so Cancel and the resume file see every one.
+func (m *UploadManager) ResumeBatches(app AppInterface, parts []resumebatch.Pending) {
+	if len(parts) == 0 {
+		return
+	}
+	m.mu.Lock()
+	m.queueMu.Lock()
+	before := len(m.queue)
+	for _, p := range parts {
+		m.queue = append(m.queue, queuedUpload{Paths: p.Paths, Album: p.Album, AlwaysDedupe: p.Dedupe})
+	}
+	m.saveQueue()
+	m.queueMu.Unlock()
+	idle := !m.running
+	if idle {
+		m.beginChain()
+	}
+	m.mu.Unlock()
+
+	waiting := parts
+	if idle {
+		waiting = parts[1:]
+	}
+	for i, p := range waiting {
+		emitQueued(app, before+i+1, p.Paths)
+	}
+	if idle {
+		m.startNext(app)
+	}
 }
 
 func (m *UploadManager) startBatch(app AppInterface, paths []string, albumTarget string, alwaysDeduplicate bool) {
@@ -370,6 +471,12 @@ func (m *UploadManager) startBatch(app AppInterface, paths []string, albumTarget
 	m.skipSet = make(map[string]bool)
 	m.skipMu.Unlock()
 
+	// Saved before the scan too: this batch has already left the queue.
+	m.startResumeTracking(paths, albumTarget, alwaysDeduplicate)
+	m.queueMu.Lock()
+	m.saveQueue()
+	m.queueMu.Unlock()
+
 	var scannedCount int64
 	var lastScanEmit int64
 	onScanned := func() {
@@ -380,14 +487,27 @@ func (m *UploadManager) startBatch(app AppInterface, paths []string, albumTarget
 		}
 	}
 
-	var unreadable []string
-	onSkip := func(dir string, _ error) { unreadable = append(unreadable, dir) }
+	var unreadable, missing []string
+	onSkip := func(path string, err error) {
+		if errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, path)
+		} else {
+			unreadable = append(unreadable, path)
+		}
+	}
 	targetPaths, fileSizes, err := filterGooglePhotosFilesWithCancel(CurrentConfig(), paths, m.isCancelled, onScanned, onSkip)
 	if len(unreadable) > 0 {
 		app.EmitEvent(EventUploadWarning, PreflightWarning{
 			Paths:   unreadable,
 			Code:    "folder-unreadable",
 			Message: fmt.Sprintf("%d folder(s) could not be read and were not scanned", len(unreadable)),
+		})
+	}
+	if len(missing) > 0 {
+		app.EmitEvent(EventUploadWarning, PreflightWarning{
+			Paths:   missing,
+			Code:    "file-missing",
+			Message: fmt.Sprintf("%d file(s) no longer exist and were skipped", len(missing)),
 		})
 	}
 	if err != nil {
@@ -430,7 +550,7 @@ func (m *UploadManager) startBatch(app AppInterface, paths []string, albumTarget
 		return
 	}
 
-	m.startResumeTracking(targetPaths, albumTarget)
+	m.startResumeTracking(targetPaths, albumTarget, alwaysDeduplicate)
 
 	go func() {
 		var totalBytes int64
@@ -464,6 +584,7 @@ func (m *UploadManager) startBatch(app AppInterface, paths []string, albumTarget
 		app:           app,
 		paused:        m.waitIfPaused,
 		skipRequested: m.isSkipRequested,
+		track:         m.track,
 		concurrency:   concurrency,
 		fileMetaFor: func(path string) (fileMeta, bool) {
 			meta, ok := fileSizes[path]

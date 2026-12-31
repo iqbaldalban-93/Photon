@@ -18,6 +18,7 @@ const (
 	EventAlbumComplete           = "albumComplete"
 	EventAlbumError              = "albumError"
 	EventSkipFile                = "skipFile"
+	EventResumeUpload            = "resumeUpload"
 	EventCancelQueuedFile        = "cancelQueuedFile"
 	EventQueuedFileCancelled     = "queuedFileCancelled"
 	EventUploadConcurrency       = "uploadConcurrency"

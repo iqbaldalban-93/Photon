@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"app/internal/fsx"
 	"app/libweb/gphotos"
 )
 
@@ -16,6 +17,7 @@ type Album = gphotos.Album
 
 type Index struct {
 	mu     sync.RWMutex
+	saveMu sync.Mutex // one writer of the library file at a time
 	items  map[string]*Item
 	albums map[string]*Album
 	path   string
@@ -159,7 +161,15 @@ type snapshot struct {
 }
 
 func (ix *Index) Save() error {
+	ix.saveMu.Lock()
+	defer ix.saveMu.Unlock()
+
 	ix.mu.Lock()
+	ix.lastSave = time.Now()
+	ix.mu.Unlock()
+
+	// Items are changed in place, so encode them while holding the read lock.
+	ix.mu.RLock()
 	snap := snapshot{
 		Items:       make([]*Item, 0, len(ix.items)),
 		Albums:      make([]*Album, 0, len(ix.albums)),
@@ -173,22 +183,16 @@ func (ix *Index) Save() error {
 	for _, al := range ix.albums {
 		snap.Albums = append(snap.Albums, al)
 	}
-	ix.lastSave = time.Now()
 	path := ix.path
-	ix.mu.Unlock()
-
 	raw, err := json.Marshal(snap)
+	ix.mu.RUnlock()
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return fsx.WriteFileAtomic(path, raw, 0o600)
 }
 
 func (ix *Index) SaveIfStale(d time.Duration) {
@@ -209,13 +213,11 @@ func (ix *Index) Tokens() (syncToken, resumeToken string, initDone bool) {
 func (ix *Index) SetTokens(syncToken, resumeToken string) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	ix.syncToken = syncToken
-	if resumeToken != "" || syncToken != "" {
-		ix.resumeToken = resumeToken
+	// Follow-up pages carry no sync token, so an empty one must not erase it.
+	if syncToken != "" {
+		ix.syncToken = syncToken
 	}
-	if syncToken != "" && resumeToken == "" {
-		ix.resumeToken = ""
-	}
+	ix.resumeToken = resumeToken
 }
 
 func (ix *Index) SetInitDone() {
@@ -230,5 +232,13 @@ func (ix *Index) ResetForFullSync() {
 	ix.syncToken = ""
 	ix.resumeToken = ""
 	ix.initDone = false
+}
+
+// Clear forgets every item and album.
+func (ix *Index) Clear() {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	ix.items = map[string]*Item{}
+	ix.albums = map[string]*Album{}
 	ix.bump()
 }

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"app/internal/concurrency"
+	"app/internal/exif"
 	gclient "app/internal/gphotos"
 	"app/internal/hashx"
 	"app/internal/hostdelete"
@@ -85,9 +87,24 @@ func (m *Manager) worker(workerID int, dep workerDeps, workChan <-chan string, r
 			return
 		}
 
-		mediaKey, sizeDelta, err := m.uploadFile(ctx, dep, path, workerID)
+		m.track(path, cancelUpload)
+		var mediaKey string
+		var sizeDelta int64
+		var err error
+		if !m.isSkipRequested(path) { // skipped while waiting for a slot
+			mediaKey, sizeDelta, err = m.uploadFile(ctx, dep, path, workerID)
+		}
+		m.untrack(path)
 		dep.concurrency.Release()
-		if err != nil && mediaKey != "" {
+		if mediaKey == "" && dep.cancelled() {
+			cancelUpload()
+			m.setWorker(ThreadStatus{WorkerID: workerID, Status: "idle", Message: "Cancelled"})
+			return // cancelled, not failed
+		}
+		if mediaKey == "" && m.isSkipRequested(path) {
+			results <- FileUploadResult{Path: path, Skipped: true, SkipCode: "user-skip", SkipReason: "Skipped by user"}
+			m.setWorker(ThreadStatus{WorkerID: workerID, Status: "completed", FilePath: path, FileName: filepath.Base(path), Message: "Skipped by user"})
+		} else if err != nil && mediaKey != "" {
 			results <- FileUploadResult{Path: path, MediaKey: mediaKey}
 			m.setStatus(func(s *Status) {
 				s.Warnings = append(s.Warnings, Warning{Paths: []string{path}, Code: "local-cleanup-failed", Message: err.Error()})
@@ -133,28 +150,25 @@ func (m *Manager) uploadFile(ctx context.Context, dep workerDeps, filePath strin
 	cfg := configx.Get().Photos
 	fileName := filepath.Base(filePath)
 
-	var uploadTimestamp int64
 	var statMtime int64
 	var statSize int64
+	var modTime time.Time
 	haveStat := false
 	if meta, ok := dep.fileSizes[filePath]; ok {
-		uploadTimestamp = meta.ModTime.Unix()
+		modTime = meta.ModTime
+		statMtime = meta.ModTime.Unix()
 		statSize = meta.Size
 		haveStat = true
 	}
 	if !haveStat {
 		if info, err := os.Stat(filePath); err == nil {
-			uploadTimestamp = info.ModTime().Unix()
+			modTime = info.ModTime()
+			statMtime = modTime.Unix()
 			statSize = info.Size()
 			haveStat = true
 		}
 	}
-	statMtime = uploadTimestamp
-	if cfg.SetDateFromFilename {
-		if t, ok := gphotos.ParseTimestampFromFilename(filePath); ok {
-			uploadTimestamp = t.Unix()
-		}
-	}
+	timestamp := uploadTimestamp(filePath, statMtime, cfg)
 
 	report := func(status, message string, uploaded, total int64, attempt int) {
 		m.setWorker(ThreadStatus{
@@ -177,8 +191,8 @@ func (m *Manager) uploadFile(ctx context.Context, dep workerDeps, filePath strin
 			report("checking", "Hash check warning: "+err.Error()+", proceeding with upload", 0, 0, 0)
 		}
 		if mediaKey != "" {
-			if cfg.DeleteFromHost {
-				if rmErr := hostdelete.Delete(filePath, cfg.PermanentDelete); rmErr != nil {
+			if deletesOriginal(cfg, filePath) {
+				if rmErr := hostdelete.DeleteUnchanged(filePath, cfg.PermanentDelete, statSize, modTime); rmErr != nil {
 					return mediaKey, 0, fmt.Errorf("file exists in library but failed to delete local copy: %w", rmErr)
 				}
 			}
@@ -204,10 +218,10 @@ func (m *Manager) uploadFile(ctx context.Context, dep workerDeps, filePath strin
 		FileSize:        statSize,
 		SHA1Hash:        sha1Hash,
 		SHA1B64:         sha1B64,
-		UploadTimestamp: uploadTimestamp,
-		DeleteFromHost:  cfg.DeleteFromHost,
+		UploadTimestamp: timestamp,
+		DeleteFromHost:  deletesOriginal(cfg, filePath),
 		DeleteFile: func(p string) error {
-			return hostdelete.Delete(p, cfg.PermanentDelete)
+			return hostdelete.DeleteUnchanged(p, cfg.PermanentDelete, statSize, modTime)
 		},
 	})
 	if err != nil {
@@ -217,4 +231,20 @@ func (m *Manager) uploadFile(ctx context.Context, dep workerDeps, filePath strin
 		m.record(filePath, statSize, statMtime, sha1Hash, mediaKey)
 	}
 	return mediaKey, 0, nil
+}
+
+// uploadTimestamp prefers the date the photo was taken, then the file name, then
+// the file's own modification time (the same order as the desktop app).
+func uploadTimestamp(path string, mtime int64, cfg configx.Photos) int64 {
+	if cfg.UseExifDate {
+		if t, ok := exif.CaptureDate(path); ok {
+			return t.Unix()
+		}
+	}
+	if cfg.SetDateFromFilename {
+		if t, ok := gphotos.ParseTimestampFromFilename(path); ok {
+			return t.Unix()
+		}
+	}
+	return mtime
 }

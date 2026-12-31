@@ -52,6 +52,7 @@ func photosBridge() *configx.Bridge {
 				DisableUnsupportedFilesFilter: c.DisableUnsupportedFilesFilter,
 				SetDateFromFilename:           c.SetDateFromFilename,
 				ExcludePattern:                c.ExcludePattern,
+				UseExifDate:                   c.UseExifDate,
 			}
 		},
 		Set: func(p configx.Photos) error {
@@ -71,6 +72,7 @@ func photosBridge() *configx.Bridge {
 				c.DisableUnsupportedFilesFilter = p.DisableUnsupportedFilesFilter
 				c.SetDateFromFilename = p.SetDateFromFilename
 				c.ExcludePattern = p.ExcludePattern
+				c.UseExifDate = p.UseExifDate
 			})
 		},
 	}

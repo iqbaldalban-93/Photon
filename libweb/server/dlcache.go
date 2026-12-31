@@ -20,6 +20,12 @@ type dlCacheEntry struct {
 
 const dlCacheTTL = 10 * time.Minute
 
+func forgetDownloadInfo(key string) {
+	dlCache.Lock()
+	delete(dlCache.m, key)
+	dlCache.Unlock()
+}
+
 func (s *Server) downloadInfo(r *http.Request, key string) (*gphotos.DownloadInfo, error) {
 	dlCache.Lock()
 	if e, ok := dlCache.m[key]; ok && time.Now().Before(e.exp) {

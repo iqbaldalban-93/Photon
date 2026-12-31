@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	gphotoclient "app/internal/gphotos"
 	"app/internal/hashx"
+	"app/internal/hostdelete"
 	"app/internal/uploadcore"
 )
 
@@ -21,14 +23,17 @@ func uploadFileWithCallback(ctx context.Context, deps workerDeps, filePath strin
 
 	var statSize int64
 	var statMtime int64
+	var modTime time.Time
 	var haveStat bool
 	if statInfo, statErr := os.Stat(filePath); statErr == nil {
-		statMtime = statInfo.ModTime().Unix()
+		modTime = statInfo.ModTime()
+		statMtime = modTime.Unix()
 		statSize = statInfo.Size()
 		haveStat = true
 	} else if deps.fileMetaFor != nil {
 		if meta, ok := deps.fileMetaFor(filePath); ok {
-			statMtime = meta.ModTime.Unix()
+			modTime = meta.ModTime
+			statMtime = modTime.Unix()
 			statSize = meta.Size
 			haveStat = true
 		}
@@ -87,11 +92,6 @@ func uploadFileWithCallback(ctx context.Context, deps workerDeps, filePath strin
 				FileName: fileName,
 				Message:  "Already in library",
 			})
-			if deps.cfg.DeleteFromHost {
-				if err := deleteFileFromHost(filePath, deps.cfg.PermanentDelete); err != nil {
-					return historyKey, true, fmt.Errorf("file exists in library but failed to delete local copy: %w", err)
-				}
-			}
 			return historyKey, true, nil
 		}
 
@@ -129,7 +129,7 @@ func uploadFileWithCallback(ctx context.Context, deps workerDeps, filePath strin
 				Message:  "Already in library",
 			})
 			if deps.cfg.DeleteFromHost {
-				if err := deleteFileFromHost(filePath, deps.cfg.PermanentDelete); err != nil {
+				if err := hostdelete.DeleteUnchanged(filePath, deps.cfg.PermanentDelete, statSize, modTime); err != nil {
 					return mediakey, true, fmt.Errorf("file exists in library but failed to delete local copy: %w", err)
 				}
 			}
@@ -191,7 +191,7 @@ func uploadFileWithCallback(ctx context.Context, deps workerDeps, filePath strin
 	}
 
 	if deps.cfg.DeleteFromHost {
-		if err := deleteFileFromHost(filePath, deps.cfg.PermanentDelete); err != nil {
+		if err := hostdelete.DeleteUnchanged(filePath, deps.cfg.PermanentDelete, statSize, modTime); err != nil {
 			return mediaKey, false, fmt.Errorf("uploaded successfully but failed to delete file: %w", err)
 		}
 	}

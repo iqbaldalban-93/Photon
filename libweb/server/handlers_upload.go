@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
-	"app/libweb/configx"
+	"app/libweb/uploadx"
 )
 
 const maxUploadRequestBytes = 256 << 30
@@ -28,16 +30,17 @@ func (s *Server) handleUploadFiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	album := ""
+	var mtime time.Time // of the file in the next "files" part
 	var paths []string
 	queued := false
 	defer func() {
 		if !queued {
 			for _, p := range paths {
-				_ = os.Remove(p)
+				_ = os.RemoveAll(filepath.Dir(p))
 			}
 		}
 	}()
-	uploadsDir := filepath.Join(configx.Get().DataDir, "uploads")
+	uploadsDir := uploadx.TempDir()
 	if err := os.MkdirAll(uploadsDir, 0o700); err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -59,6 +62,14 @@ func (s *Server) handleUploadFiles(w http.ResponseWriter, r *http.Request) {
 			_ = part.Close()
 			continue
 		}
+		if part.FormName() == "mtime" {
+			raw, _ := io.ReadAll(io.LimitReader(part, 32))
+			if ms, err := strconv.ParseInt(string(raw), 10, 64); err == nil && ms > 0 {
+				mtime = time.UnixMilli(ms)
+			}
+			_ = part.Close()
+			continue
+		}
 		if part.FormName() != "files" {
 			_ = part.Close()
 			continue
@@ -68,13 +79,23 @@ func (s *Server) handleUploadFiles(w http.ResponseWriter, r *http.Request) {
 		if name == "" || name == "." || name == "/" {
 			name = "upload.bin"
 		}
-		tmpPath := filepath.Join(uploadsDir, randomHex(8)+"_"+sanitizeFilename(name))
-		if err := savePart(part, tmpPath); err != nil {
+		dir := filepath.Join(uploadsDir, randomHex(8))
+		tmpPath := filepath.Join(dir, sanitizeFilename(name))
+		err = os.Mkdir(dir, 0o700)
+		if err == nil {
+			err = savePart(part, tmpPath)
+		}
+		if err != nil {
+			_ = os.Remove(dir)
 			_ = part.Close()
 			jsonError(w, http.StatusInternalServerError, "failed to store upload: "+err.Error())
 			return
 		}
 		_ = part.Close()
+		if !mtime.IsZero() {
+			_ = os.Chtimes(tmpPath, mtime, mtime)
+			mtime = time.Time{}
+		}
 		paths = append(paths, tmpPath)
 	}
 
@@ -84,22 +105,8 @@ func (s *Server) handleUploadFiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	queued = true
-	go s.cleanupAfterBatch(paths)
 	s.uploads.Upload(paths, album)
 	jsonWrite(w, http.StatusOK, map[string]any{"queued": len(paths)})
-}
-
-func (s *Server) cleanupAfterBatch(paths []string) {
-	for {
-		sleepSeconds(2)
-		st := s.uploads.Status()
-		if !st.Running && len(st.Queued) == 0 {
-			break
-		}
-	}
-	for _, p := range paths {
-		_ = os.Remove(p)
-	}
 }
 
 func sanitizeFilename(name string) string {
@@ -173,6 +180,6 @@ func (s *Server) handleUploadResumeBatch(w http.ResponseWriter, r *http.Request)
 		jsonError(w, http.StatusNotFound, "no resumable batch saved")
 		return
 	}
-	s.uploads.Upload(batch.Paths, batch.Album)
+	s.uploads.ResumeBatches(batch.Parts())
 	jsonWrite(w, http.StatusOK, map[string]bool{"ok": true})
 }

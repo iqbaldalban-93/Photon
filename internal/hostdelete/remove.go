@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"time"
 )
 
 // Remove permanently deletes the file. It does NOT use the Recycle Bin / Trash,
@@ -21,6 +22,22 @@ func Remove(path string) error {
 		}
 	}
 	return fmt.Errorf("could not permanently delete file: %w", err)
+}
+
+// DeleteUnchanged is Delete, but keeps a file whose size or modification time
+// no longer match the ones it had when it was read for upload.
+func DeleteUnchanged(path string, permanent bool, size int64, modTime time.Time) error {
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Size() != size || !info.ModTime().Equal(modTime) {
+		return errors.New("file changed during upload, so it was kept")
+	}
+	return Delete(path, permanent)
 }
 
 // Delete removes the local original: permanently when permanent is true,

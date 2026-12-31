@@ -305,7 +305,9 @@ type FileProxy struct {
 	Fetcher
 }
 
-func (fp *FileProxy) Handler(w http.ResponseWriter, r *http.Request, upstreamURL, disposition string) {
+// Handler streams upstreamURL to the client. Google's media links expire, so
+// when one is refused and refresh is given, a new link is tried once.
+func (fp *FileProxy) Handler(w http.ResponseWriter, r *http.Request, upstreamURL, disposition string, refresh ...func() (string, error)) {
 	if err := urlValidator(upstreamURL); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -316,8 +318,25 @@ func (fp *FileProxy) Handler(w http.ResponseWriter, r *http.Request, upstreamURL
 		http.Error(w, "fetch failed: "+err.Error(), http.StatusBadGateway)
 		return
 	}
+	if len(refresh) > 0 && linkExpired(resp.StatusCode) {
+		if fresh, ferr := refresh[0](); ferr == nil && urlValidator(fresh) == nil {
+			_ = resp.Body.Close()
+			resp, err = fp.fetchGET(r.Context(), fresh, r.Header.Get("Range"))
+			if err != nil {
+				http.Error(w, "fetch failed: "+err.Error(), http.StatusBadGateway)
+				return
+			}
+		}
+	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		if v := resp.Header.Get("Content-Range"); v != "" {
+			w.Header().Set("Content-Range", v)
+		}
+		w.WriteHeader(resp.StatusCode)
+		return
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		http.Error(w, fmt.Sprintf("upstream status %d", resp.StatusCode), http.StatusBadGateway)
 		return
@@ -338,6 +357,11 @@ func (fp *FileProxy) Handler(w http.ResponseWriter, r *http.Request, upstreamURL
 	copyStream(w, resp.Body)
 }
 
+func linkExpired(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden ||
+		status == http.StatusNotFound || status == http.StatusGone
+}
+
 type HLSProxy struct {
 	Fetcher
 	SegmentPath func(upstreamURL string) string
@@ -350,12 +374,13 @@ type HLSProxy struct {
 	mu    sync.Mutex
 	next  map[string][]string
 	cache map[string]*segEntry
+	sweep *time.Timer
 }
 
 const (
 	prefetchDepth        = 8
-	segCacheMaxEntries   = 48
-	segCacheMaxBytes     = 256 << 20 // total size of finished segments kept in memory
+	segCacheMaxEntries   = 24
+	segCacheMaxBytes     = 96 << 20 // total size of finished segments kept in memory
 	segCacheTTL          = 90 * time.Second
 	maxSegmentCacheBytes = 16 << 20
 )
@@ -438,6 +463,21 @@ func (hp *HLSProxy) evictLocked() {
 		total -= size(hp.cache[oldestK])
 		delete(hp.cache, oldestK)
 	}
+	hp.armSweepLocked()
+}
+
+// armSweepLocked frees expired segments even after playback stops, when no new
+// request would trigger an eviction.
+func (hp *HLSProxy) armSweepLocked() {
+	if hp.sweep != nil || len(hp.cache) == 0 {
+		return
+	}
+	hp.sweep = time.AfterFunc(segCacheTTL, func() {
+		hp.mu.Lock()
+		defer hp.mu.Unlock()
+		hp.sweep = nil
+		hp.evictLocked()
+	})
 }
 
 func (hp *HLSProxy) cacheGet(u string) *segEntry {

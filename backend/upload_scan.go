@@ -3,12 +3,12 @@ package backend
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"app/internal/exif"
 	"app/internal/mediatypes"
 )
 
@@ -94,13 +94,22 @@ func filterGooglePhotosFilesWithCancel(cfg Config, paths []string, cancelled fun
 		}
 		fileInfo, err := os.Stat(path)
 		if err != nil {
-			return nil, nil, fmt.Errorf("error accessing path %s: %w", path, err)
+			if onSkip != nil {
+				onSkip(path, err)
+			}
+			continue
 		}
 
 		if fileInfo.IsDir() {
 			files, err := scanDirectoryForFiles(path, cfg.Recursive, cfg.ExcludePattern, cancelled, onScanned, onSkip)
+			if errors.Is(err, context.Canceled) {
+				return nil, nil, err
+			}
 			if err != nil {
-				return nil, nil, fmt.Errorf("error scanning directory %s: %w", path, err)
+				if onSkip != nil {
+					onSkip(path, err)
+				}
+				continue
 			}
 
 			for _, file := range files {
@@ -132,7 +141,7 @@ func resolveUploadTimestamp(filePath string, mtime int64, cfg Config) int64 {
 	ts := mtime
 	exifFound := false
 	if cfg.UseExifDate {
-		if t, ok := exifCaptureDate(filePath); ok {
+		if t, ok := exif.CaptureDate(filePath); ok {
 			ts = t.Unix()
 			exifFound = true
 		}

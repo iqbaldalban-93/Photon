@@ -48,10 +48,10 @@ func DeviceFromFlags(saver, useQuota bool) CommitDevice {
 }
 
 type Options struct {
-	Credentials string
-	Proxy       string
+	Credentials     string
+	Proxy           string
 	MaxConnsPerHost int
-	CommitRetry *httpx.RetryConfig
+	CommitRetry     *httpx.RetryConfig
 }
 
 type Client struct {
@@ -120,6 +120,26 @@ func (c *Client) BearerToken() (string, error) {
 	return c.tokens.BearerToken()
 }
 
+// bearerCtx is BearerToken that stops waiting when ctx ends. The shared sign-in
+// request carries on and fills the cache for the next file.
+func (c *Client) bearerCtx(ctx context.Context) (string, error) {
+	type result struct {
+		token string
+		err   error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		token, err := c.BearerToken()
+		ch <- result{token, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case r := <-ch:
+		return r.token, r.err
+	}
+}
+
 func (c *Client) InvalidateToken() {
 	c.tokens.Invalidate()
 }
@@ -146,7 +166,7 @@ func (c *Client) protoHeaders(bearer string, withExt bool) map[string]string {
 func (c *Client) DoProto(ctx context.Context, endpoint string, body []byte, withExt bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
-	bearer, err := c.BearerToken()
+	bearer, err := c.bearerCtx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get bearer token: %w", err)
 	}
@@ -174,7 +194,7 @@ func (c *Client) DoProto(ctx context.Context, endpoint string, body []byte, with
 func (c *Client) DoProtoHeader(ctx context.Context, endpoint string, body []byte, withExt bool, extraHeaders map[string]string) ([]byte, http.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
-	bearer, err := c.BearerToken()
+	bearer, err := c.bearerCtx(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get bearer token: %w", err)
 	}

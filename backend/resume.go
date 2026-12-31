@@ -9,9 +9,19 @@ import (
 type ResumableBatch = resumebatch.Batch
 
 type ResumableBatchInfo struct {
-	Files []string `json:"Files"`
-	Album string   `json:"Album"`
-	Total int      `json:"Total"`
+	Files  []string              `json:"Files"`
+	Album  string                `json:"Album"`
+	Total  int                   `json:"Total"`
+	Dedupe bool                  `json:"Dedupe,omitempty"`
+	Queued []resumebatch.Pending `json:"Queued,omitempty"`
+}
+
+func NewResumableBatchInfo(b *ResumableBatch) ResumableBatchInfo {
+	total := b.Total
+	for _, q := range b.Queued {
+		total += len(q.Paths)
+	}
+	return ResumableBatchInfo{Files: b.Paths, Album: b.Album, Total: total, Dedupe: b.Dedupe, Queued: b.Queued}
 }
 
 func resumeFilePath() string {
@@ -20,10 +30,6 @@ func resumeFilePath() string {
 		dir = filepath.Join(getUserConfigDir(), "Photon")
 	}
 	return filepath.Join(dir, "resume_batch.json")
-}
-
-func clearResumableBatch() {
-	_ = resumebatch.Clear(resumeFilePath())
 }
 
 func LoadAndClearResumableBatch() *ResumableBatch {

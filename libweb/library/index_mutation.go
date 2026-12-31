@@ -1,6 +1,10 @@
 package library
 
-import "app/libweb/gphotos"
+import (
+	"slices"
+
+	"app/libweb/gphotos"
+)
 
 func (ix *Index) MarkWatched(mediaKeys []string, watched bool) (int, error) {
 	ix.mu.RLock()
@@ -35,6 +39,8 @@ func (ix *Index) ApplyPage(page *gphotos.SyncPage) {
 	}
 	for _, key := range page.Deletions {
 		delete(ix.items, key)
+	}
+	for _, key := range slices.Concat(page.Deletions, page.AlbumDeletions) {
 		if _, wasAlbum := ix.albums[key]; wasAlbum {
 			for _, it := range ix.items {
 				if len(it.CollectionIDs) == 0 {
@@ -61,50 +67,36 @@ func (ix *Index) ApplyLocalMutations(fn func(map[string]*Item)) {
 	ix.bump()
 }
 
-func (ix *Index) TrashItems(dedupKeys []string, trashTS int64) {
+// forDedupKeys runs fn on every item with one of the keys, in one pass over the library.
+func (ix *Index) forDedupKeys(dedupKeys []string, fn func(mediaKey string, it *Item)) {
+	want := make(map[string]bool, len(dedupKeys))
+	for _, dk := range dedupKeys {
+		want[dk] = true
+	}
 	ix.ApplyLocalMutations(func(items map[string]*Item) {
-		for _, dk := range dedupKeys {
-			for _, it := range items {
-				if it.DedupKey == dk {
-					it.TrashTimestamp = trashTS
-				}
+		for key, it := range items {
+			if want[it.DedupKey] {
+				fn(key, it)
 			}
 		}
 	})
+}
+
+func (ix *Index) TrashItems(dedupKeys []string, trashTS int64) {
+	ix.forDedupKeys(dedupKeys, func(_ string, it *Item) { it.TrashTimestamp = trashTS })
 }
 
 func (ix *Index) SetArchivedLocal(dedupKeys []string, archived bool) {
-	ix.ApplyLocalMutations(func(items map[string]*Item) {
-		for _, dk := range dedupKeys {
-			for _, it := range items {
-				if it.DedupKey == dk {
-					it.IsArchived = archived
-				}
-			}
-		}
-	})
+	ix.forDedupKeys(dedupKeys, func(_ string, it *Item) { it.IsArchived = archived })
 }
 
 func (ix *Index) SetFavoriteLocal(dedupKey string, favorite bool) {
-	ix.ApplyLocalMutations(func(items map[string]*Item) {
-		for _, it := range items {
-			if it.DedupKey == dedupKey {
-				it.IsFavorite = favorite
-			}
-		}
-	})
+	ix.forDedupKeys([]string{dedupKey}, func(_ string, it *Item) { it.IsFavorite = favorite })
 }
 
 func (ix *Index) DeleteLocal(dedupKeys []string) {
-	ix.ApplyLocalMutations(func(items map[string]*Item) {
-		for _, dk := range dedupKeys {
-			for key, it := range items {
-				if it.DedupKey == dk {
-					delete(items, key)
-				}
-			}
-		}
-	})
+	// forDedupKeys holds the write lock, so deleting from ix.items here is safe.
+	ix.forDedupKeys(dedupKeys, func(key string, _ *Item) { delete(ix.items, key) })
 }
 
 func (ix *Index) DedupKeyFor(mediaKey string) string {

@@ -281,7 +281,14 @@ func (s *Server) handleMediaVideo(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, "no streamable URL for this item")
 		return
 	}
-	s.files.Handler(w, r, url, "")
+	s.files.Handler(w, r, url, "", func() (string, error) {
+		forgetDownloadInfo(key)
+		info, err := s.downloadInfo(r, key)
+		if err != nil {
+			return "", err
+		}
+		return firstNonEmpty(info.VideoURL, info.OriginalURL, info.EditedURL), nil
+	})
 }
 
 func (s *Server) handleMediaHLS(w http.ResponseWriter, r *http.Request) {

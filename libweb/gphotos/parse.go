@@ -52,7 +52,9 @@ type SyncPage struct {
 	Items       []*Item
 	Albums      []*Album
 	Deletions   []string
-	Continue    bool
+	// AlbumDeletions only ever remove albums, never photos.
+	AlbumDeletions []string
+	Continue       bool
 }
 
 func ParseLibraryResponse(body []byte, log *slog.Logger) (*SyncPage, error) {
@@ -82,9 +84,27 @@ func ParseLibraryResponse(body []byte, log *slog.Logger) (*SyncPage, error) {
 		}
 	}
 	for _, d := range top.Msgs(9) {
-		if key := parseDeletion(d); key != "" {
-			page.Deletions = append(page.Deletions, key)
+		d1 := d.Sub(1)
+		if d1 == nil {
+			continue
 		}
+		// shortcut: collection types 4 and 6 come from an unofficial client's notes,
+		// not checked on a real account; the log below shows any other type.
+		var list *[]string
+		var key string
+		switch d1.Uint(1) {
+		case 1:
+			list, key = &page.Deletions, d1.Sub(2).Str(1)
+		case 4:
+			list, key = &page.AlbumDeletions, d1.Sub(5).Str(2)
+		case 6:
+			list, key = &page.AlbumDeletions, d1.Sub(7).Str(1)
+		}
+		if key == "" {
+			log.Info("library sync: unhandled deletion", "type", d1.Uint(1))
+			continue
+		}
+		*list = append(*list, key)
 	}
 	return page, nil
 }
@@ -242,17 +262,4 @@ func parseCollection(d protox.Msg) *Album {
 		album.CoverMediaKey = d217.Str(1)
 	}
 	return album
-}
-
-func parseDeletion(d protox.Msg) string {
-	d1 := d.Sub(1)
-	if d1 == nil {
-		return ""
-	}
-	if d1.Uint(1) == 1 {
-		if d12 := d1.Sub(2); d12 != nil {
-			return d12.Str(1)
-		}
-	}
-	return ""
 }

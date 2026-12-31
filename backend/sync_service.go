@@ -7,8 +7,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"app/internal/accountsync"
@@ -19,11 +22,35 @@ const maxSyncThreads = 8
 
 type SyncStatus = accountsync.Status
 
-func syncTempDir() string {
-	return filepath.Join(os.TempDir(), "Photon-sync")
+func syncTempRoot() string { return filepath.Join(os.TempDir(), "Photon-sync") }
+
+// Each process gets its own folder, so the desktop and console apps cannot
+// delete each other's downloads.
+func syncTempDir() string { return filepath.Join(syncTempRoot(), strconv.Itoa(os.Getpid())) }
+
+// CleanSyncTemp removes what earlier runs left behind.
+func CleanSyncTemp() {
+	entries, _ := os.ReadDir(syncTempRoot())
+	for _, e := range entries {
+		if pid, err := strconv.Atoi(e.Name()); err == nil && pid != os.Getpid() && processRunning(pid) {
+			continue
+		}
+		accountsync.CleanTemp(filepath.Join(syncTempRoot(), e.Name()))
+	}
 }
 
-func CleanSyncTemp() { accountsync.CleanTemp(syncTempDir()) }
+func processRunning(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = p.Release() }()
+	if runtime.GOOS == "windows" {
+		return true // FindProcess already failed for a process that has ended
+	}
+	err = p.Signal(syscall.Signal(0))
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
 
 var syncRun struct {
 	mu     sync.Mutex

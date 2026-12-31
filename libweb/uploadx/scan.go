@@ -2,7 +2,6 @@ package uploadx
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -50,7 +49,7 @@ func scanDirectory(path string, recursive bool, excludePattern string, cancelled
 	return files, nil
 }
 
-func filterFiles(paths []string, cancelled func() bool, onScanned func()) ([]string, map[string]fileMeta, error) {
+func filterFiles(paths []string, cancelled func() bool, onScanned func(), onSkip func(path string, err error)) ([]string, map[string]fileMeta, error) {
 	var supported []string
 	sizes := make(map[string]fileMeta)
 	type seenFile struct {
@@ -97,12 +96,17 @@ func filterFiles(paths []string, cancelled func() bool, onScanned func()) ([]str
 		}
 		info, err := os.Stat(path)
 		if err != nil {
-			return nil, nil, fmt.Errorf("error accessing path %s: %w", path, err)
+			onSkip(path, err)
+			continue
 		}
 		if info.IsDir() {
 			files, err := scanDirectory(path, cfg.Photos.Recursive, cfg.Photos.ExcludePattern, cancelled, onScanned)
+			if errors.Is(err, contextCanceled) {
+				return nil, nil, err
+			}
 			if err != nil {
-				return nil, nil, fmt.Errorf("error scanning directory %s: %w", path, err)
+				onSkip(path, err)
+				continue
 			}
 			for _, f := range files {
 				if cancelled() {

@@ -365,6 +365,7 @@ class UploadManager {
         thread.FilePath
         && thread.FileName
         && ['hashing', 'checking', 'uploading', 'finalizing'].includes(thread.Status)
+        && !this.cancelledPaths.has(thread.FilePath)
       ) {
         const settled = this.fileIndex.get(thread.FilePath);
         const isSettled = settled
@@ -490,6 +491,13 @@ class UploadManager {
     Events.Emit('startUpload', { files, album });
   }
 
+  public resumeBatches(parts: { paths: string[]; album: string; dedupe?: boolean }[]) {
+    for (const part of parts) {
+      this.enqueueAlbumForTarget(part.album);
+    }
+    Events.Emit('resumeUpload', { parts });
+  }
+
   private markPathsAddedToAlbum(paths?: string[]) {
     if (!paths?.length) return;
     for (const path of paths) {
@@ -609,6 +617,12 @@ class UploadManager {
     this.cancelledPaths.add(path);
     this.removeFileRow(path);
     Events.Emit(eventName, { path });
+  }
+
+  // The row stays: the upload may already be too far along to stop, and the
+  // file's result says which way it went.
+  public skipUploadingFile(path: string) {
+    Events.Emit('skipFile', { path });
   }
 
   public skipFile(path: string) {

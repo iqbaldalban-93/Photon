@@ -40,6 +40,9 @@ export interface ResumableBatchInfo {
   Files: string[];
   Album: string;
   Total: number;
+  Dedupe?: boolean;
+  // Batches that were still waiting behind the interrupted one.
+  Queued?: { paths: string[]; album: string; dedupe?: boolean }[];
 }
 
 export interface WatcherBatchStartedEvent {
