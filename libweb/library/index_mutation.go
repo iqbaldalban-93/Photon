@@ -1,6 +1,10 @@
 package library
 
-import "app/libweb/gphotos"
+import (
+	"slices"
+
+	"app/libweb/gphotos"
+)
 
 func (ix *Index) MarkWatched(mediaKeys []string, watched bool) (int, error) {
 	ix.mu.RLock()
@@ -35,6 +39,8 @@ func (ix *Index) ApplyPage(page *gphotos.SyncPage) {
 	}
 	for _, key := range page.Deletions {
 		delete(ix.items, key)
+	}
+	for _, key := range slices.Concat(page.Deletions, page.AlbumDeletions) {
 		if _, wasAlbum := ix.albums[key]; wasAlbum {
 			for _, it := range ix.items {
 				if len(it.CollectionIDs) == 0 {

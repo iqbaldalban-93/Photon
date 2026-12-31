@@ -193,7 +193,7 @@ func (sm *SyncManager) initialSync(ctx context.Context, api libraryAPI) error {
 	sm.index.Clear()
 	sm.index.ApplyPage(page)
 	sm.index.SetTokens(page.SyncToken, page.ResumeToken)
-	sm.bumpPage(len(page.Items), len(page.Deletions))
+	sm.bumpPage(len(page.Items), len(page.Deletions)+len(page.AlbumDeletions))
 
 	if page.ResumeToken != "" {
 		if err := sm.processPagesInit(ctx, api, page.ResumeToken); err != nil {
@@ -221,7 +221,7 @@ func (sm *SyncManager) processPagesInit(ctx context.Context, api libraryAPI, res
 		}
 		sm.index.ApplyPage(page)
 		sm.index.SetTokens("", page.ResumeToken)
-		sm.bumpPage(len(page.Items), len(page.Deletions))
+		sm.bumpPage(len(page.Items), len(page.Deletions)+len(page.AlbumDeletions))
 		sm.index.SaveIfStale(20 * time.Second)
 		if page.ResumeToken == "" {
 			return nil
@@ -253,7 +253,7 @@ func (sm *SyncManager) deltaSync(ctx context.Context, api libraryAPI) error {
 			return err
 		}
 		sm.index.ApplyPage(page)
-		sm.bumpPage(len(page.Items), len(page.Deletions))
+		sm.bumpPage(len(page.Items), len(page.Deletions)+len(page.AlbumDeletions))
 
 		if page.ResumeToken != "" {
 			sm.setPhase("delta-pages")
@@ -271,7 +271,7 @@ func (sm *SyncManager) deltaSync(ctx context.Context, api libraryAPI) error {
 					return err
 				}
 				sm.index.ApplyPage(ppage)
-				sm.bumpPage(len(ppage.Items), len(ppage.Deletions))
+				sm.bumpPage(len(ppage.Items), len(ppage.Deletions)+len(ppage.AlbumDeletions))
 				sm.index.SaveIfStale(20 * time.Second)
 				if ppage.ResumeToken == "" {
 					break
