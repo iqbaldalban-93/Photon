@@ -148,7 +148,7 @@ asf, avi, divx, m2t, m2ts, m4v, mkv, mmv, mod, mov, mp4, mpg, mpeg, mts, tod, wm
 
 Files are matched by extension (turn on "Try unsupported file types" in Settings to skip this filter). For the ambiguous ones (`.ts`, `.mod`, `.tod`) the file's first bytes must also look like video, so TypeScript sources and `go.mod` files in a scanned folder are not uploaded. Folders that cannot be read are reported as a warning instead of being skipped silently.
 
-To skip a folder by name while scanning (and in watched folders), add `exclude_pattern: <folder name>` to `Photon.config`. It matches a single folder name exactly, and there is no setting for it in the app.
+To skip a folder by name while scanning (and in watched folders), add `exclude_pattern: <folder name>` to `Photon.config`. It matches a single folder name exactly, and there is no setting for it in the desktop app (the browser library has one under Settings).
 
 ## Upload history
 
@@ -209,7 +209,7 @@ First time only: open the `localhost` address in a browser **on the computer run
 
 Notes:
 
-- Sessions from other devices can browse, upload (by sending files) and manage albums, but cannot upload by host path, and cannot change "Delete from host", the file-type filter or the proxy; those can only be changed from the computer running Photon. Failed logins are rate-limited per device.
+- Sessions from other devices can browse, upload (by sending files) and manage albums, but cannot upload by host path, and cannot change "Delete from host", the file-type filter or the proxy; those can only be changed from the computer running Photon. Failed logins are rate-limited per device. Files sent from the browser are only copies, so "Delete from host" never applies to them.
 - Uploading to an album by **name** adds to an existing album with exactly that name if one exists (and has room), instead of creating another album of the same name.
 - The connection is plain HTTP on your network. Only enable network access on networks you trust, and allow the port in your firewall if other devices can't connect.
 - The web login and library cache live next to the app config (`library-web.config` and `library-data/`). Accounts and upload settings are shared with the desktop app, so adding or removing an account in either place shows up in both.

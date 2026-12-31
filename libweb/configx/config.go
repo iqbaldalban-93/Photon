@@ -29,6 +29,7 @@ type Photos struct {
 	PermanentDelete               bool     `json:"permanentDelete"`
 	DisableUnsupportedFilesFilter bool     `json:"disableUnsupportedFilesFilter"`
 	SetDateFromFilename           bool     `json:"setDateFromFilename"`
+	UseExifDate                   bool     `json:"useExifDate"`
 	ExcludePattern                string   `json:"excludePattern"`
 }
 

@@ -169,6 +169,8 @@ const albumKeysDisplay = computed(() => {
 function cancelFile(file: UploadFileEntry) {
   if (file.Status === 'pending') {
     uploadManager.skipFile(file.Path)
+  } else if (file.Status === 'uploading') {
+    uploadManager.skipUploadingFile(file.Path)
   } else if (file.Status === 'queued') {
     uploadManager.cancelQueuedFile(file.Path)
   }
@@ -586,7 +588,7 @@ const isScanning = computed(() => state.isUploading && state.totalFiles === 0)
                 :title="fileAlbumTitle(file)"
               />
               <button
-                v-if="file.Status === 'pending' || file.Status === 'queued'"
+                v-if="file.Status === 'pending' || file.Status === 'queued' || file.Status === 'uploading'"
                 type="button"
                 class="shrink-0 cursor-pointer select-none rounded-full p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 :title="cancelFileTitle(file)"

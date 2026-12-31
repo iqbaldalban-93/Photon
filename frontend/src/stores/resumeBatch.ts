@@ -13,7 +13,10 @@ export function resumeInterruptedBatch() {
   const batch = resumableBatch.value
   if (!batch) return
   resumableBatch.value = null
-  uploadManager.startBatch(batch.Files, batch.Album)
+  uploadManager.resumeBatches([
+    { paths: batch.Files, album: batch.Album, dedupe: batch.Dedupe },
+    ...(batch.Queued ?? []),
+  ])
 }
 
 export function dismissResumableBatch() {

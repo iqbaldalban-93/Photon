@@ -219,6 +219,7 @@ const ICONS = {
 ICONS.copy = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
 ICONS.selectall = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="13" height="13" rx="3"/><path d="M8 20h9a4 4 0 0 0 4-4V7"/><path d="m6.5 9.5 1.7 1.7 3-3.4"/></svg>';
 ICONS.select = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>';
+ICONS.upload = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4-4 4"/><path d="M4 20h16"/></svg>';
 const PAGE = 200;
 const GV_MIN = 301;
 const GV_BUF = 6;
@@ -408,7 +409,7 @@ function route() {
   }
   S.selection.clear();
   cancelPendingAlbum();
-  if (!["library", "albums", "settings"].includes(S.route.view)) S.route.view = "library";
+  if (!["library", "albums", "upload", "settings"].includes(S.route.view)) S.route.view = "library";
   render();
 }
 
@@ -538,6 +539,7 @@ function renderShell(content) {
     ["watched", ICONS.eye, "Watched", (counts.watched || "")],
     ["albums", ICONS.album, "Albums", (st.stats && st.stats.albums) || ""],
     ["duplicates", ICONS.dup, "Find Duplicates", ""],
+    ["upload", ICONS.upload, "Upload", ""],
     ["settings", ICONS.gear, "Settings", ""],
   ];
   $app.innerHTML = "";
@@ -3338,6 +3340,305 @@ async function playHLS(stage, it) {
   }
 }
 
+// ---- Upload -----------------------------------------------------------------
+const isLocalPage = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
+// Files being sent from this browser to Photon. Kept outside the page so that
+// switching to another page does not lose track of it.
+let sending = null; // { count, pct }
+
+window.addEventListener("beforeunload", (e) => { if (sending) e.preventDefault(); });
+
+function sendFiles(files, album) {
+  const form = new FormData();
+  form.append("album", album);
+  for (const f of files) {
+    form.append("mtime", String(f.lastModified || 0)); // must come before its file
+    form.append("files", f, f.name);
+  }
+  const mine = sending = { count: files.length, pct: 0 };
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/upload/files");
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) mine.pct = Math.round(100 * e.loaded / e.total); };
+    xhr.onload = () => {
+      sending = null;
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch {  }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new Error((data && data.error) || `HTTP ${xhr.status}`));
+    };
+    xhr.onerror = xhr.onabort = () => { sending = null; reject(new Error("The connection to Photon was lost. Try again.")); };
+    xhr.send(form);
+  });
+}
+
+function uploadPost(action, json) {
+  return api("/api/upload/" + action, json ? { json } : { method: "POST" }).catch(e => toast(e.message, "err"));
+}
+
+function renderUpload(content, titleEl) {
+  titleEl.textContent = "Upload";
+  const local = isLocalPage();
+  const el = h(`
+  <div class="settings">
+    <div class="panel" id="upResume" hidden></div>
+    <div class="panel drop" id="upDrop">
+      <h3>Add photos and videos <small>${esc((S.state && S.state.account) || "Add an account in Settings first")}</small></h3>
+      <div class="actions">
+        <label class="btn">Choose files<input type="file" id="upFiles" multiple accept="image/*,video/*" class="vh"></label>
+        <label class="btn">Choose a folder<input type="file" id="upFolder" webkitdirectory class="vh"></label>
+        <span class="faint">or drop files here</span>
+      </div>
+      <p class="muted" id="upPicked">No files chosen yet.</p>
+      <label class="field"><span>Add to album</span>
+        <select id="upAlbum">
+          <option value="">No album</option>
+          <option value="new">New album…</option>
+          ${S.albums.map(a => `<option value="${esc(a.key)}">${esc(a.title)}</option>`).join("")}
+        </select></label>
+      <label class="field" id="upNewWrap" hidden><span>New album name</span><input type="text" id="upNew" maxlength="100"></label>
+      <button class="btn primary" id="upStart" disabled>Upload</button>
+      ${local ? `
+      <details style="margin-top:14px">
+        <summary>Upload from a path on this computer</summary>
+        <label class="field" style="margin-top:8px"><span>One file or folder per line</span><textarea id="upPaths"></textarea></label>
+        <button class="btn" id="upPathsStart">Upload these paths</button>
+      </details>` : ""}
+    </div>
+    <div class="panel" id="upProgress" hidden>
+      <h3 id="upHead">Uploading</h3>
+      <progress id="upBar" max="1" value="0" aria-label="Overall upload progress"></progress>
+      <p class="muted" id="upCounts"></p>
+      <div class="actions" id="upControls">
+        <button class="btn" id="upPause">Pause</button>
+        <button class="btn danger" id="upCancel">Cancel all</button>
+      </div>
+      <div id="upWorkers"></div>
+      <div id="upQueue"></div>
+    </div>
+    <div class="panel" id="upLog" hidden></div>
+  </div>`);
+  content.appendChild(el);
+  const q = (s) => el.querySelector(s);
+  let picked = [];
+  let dismissed = false;
+  let status = {};
+  let timer = 0;
+
+  const albumTarget = () => {
+    if (q("#upAlbum").value !== "new") return q("#upAlbum").value;
+    const name = q("#upNew").value.trim();
+    return S.albums.find(a => a.title === name)?.key || name; // reuse an album of that name
+  };
+  const setPicked = (files) => {
+    picked = [...files].filter(f => !f.name.startsWith("._"));
+    const size = picked.reduce((n, f) => n + f.size, 0);
+    q("#upPicked").textContent = picked.length
+      ? `${picked.length} file${picked.length === 1 ? "" : "s"} chosen (${fmtSize(size)})`
+      : "No files chosen yet.";
+    q("#upStart").disabled = !picked.length || !!sending;
+  };
+  for (const id of ["#upFiles", "#upFolder"]) {
+    q(id).addEventListener("change", (e) => { setPicked(e.target.files); e.target.value = ""; });
+  }
+  const drop = q("#upDrop");
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("over");
+    // shortcut: a dropped folder is not walked, "Choose a folder" covers that.
+    if ([...e.dataTransfer.items].some(i => i.webkitGetAsEntry?.()?.isDirectory)) {
+      toast('Folders cannot be dropped. Use "Choose a folder".', "warn");
+      return;
+    }
+    setPicked(e.dataTransfer.files);
+  });
+  q("#upAlbum").addEventListener("change", () => { q("#upNewWrap").hidden = q("#upAlbum").value !== "new"; });
+
+  q("#upStart").addEventListener("click", async () => {
+    const files = picked;
+    const done = sendFiles(files, albumTarget());
+    setPicked([]);
+    refresh();
+    try { await done; toast("Upload started", "ok"); }
+    catch (e) { toast(e.message, "err"); if (el.isConnected) setPicked(files); }
+    refresh();
+  });
+  q("#upPathsStart")?.addEventListener("click", async () => {
+    const paths = q("#upPaths").value.split("\n").map(s => s.trim()).filter(Boolean);
+    if (!paths.length) { toast("Type at least one path first", "warn"); return; }
+    q("#upPaths").value = "";
+    await uploadPost("paths", { paths, album: albumTarget() });
+    refresh();
+  });
+  q("#upPause").addEventListener("click", async () => { await uploadPost(status.paused ? "resume" : "pause"); refresh(); });
+  q("#upCancel").addEventListener("click", () => {
+    confirmModal("Cancel all uploads?", "Files already uploaded stay in Google Photos. The rest are not uploaded.", async () => {
+      await uploadPost("cancel");
+      refresh();
+    });
+  });
+  q("#upWorkers").addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-path]");
+    if (!b) return;
+    b.disabled = true;
+    b.textContent = "Skipping…";
+    await uploadPost("skip", { path: b.dataset.path });
+    refresh();
+  });
+
+  function drawResume() {
+    const r = S.state && S.state.resumable;
+    const box = q("#upResume");
+    const show = !!r && !status.running && !sending && !dismissed;
+    if (box.hidden === !show) return;
+    box.hidden = !show;
+    if (!show) return;
+    const n = r.paths.length + (r.queued || []).reduce((t, p) => t + p.paths.length, 0);
+    box.innerHTML = `<p>An earlier upload stopped with ${n} item${n === 1 ? "" : "s"} still waiting.</p>
+      <div class="actions"><button class="btn primary" id="upResumeGo">Resume upload</button><button class="btn ghost" id="upResumeNo">Dismiss</button></div>`;
+    box.querySelector("#upResumeGo").addEventListener("click", async () => {
+      dismissed = true;
+      drawResume();
+      await uploadPost("resume-batch");
+      refresh();
+    });
+    box.querySelector("#upResumeNo").addEventListener("click", () => { dismissed = true; drawResume(); });
+  }
+
+  // Rows are updated in place, so a Skip button does not vanish while being clicked.
+  function drawWorkers(workers) {
+    const box = q("#upWorkers");
+    const busy = workers.filter(w => w.filePath && !["completed", "idle"].includes(w.status));
+    const keys = new Set(busy.map(w => w.filePath));
+    for (const row of [...box.children]) if (!keys.has(row.dataset.key)) row.remove();
+    for (const w of busy) {
+      let row = [...box.children].find(r => r.dataset.key === w.filePath);
+      if (!row) {
+        row = h(`<div class="uprow"><div class="grow"><b></b><span class="faint"></span><progress max="1"></progress></div><button class="btn small">Skip</button></div>`);
+        row.dataset.key = w.filePath;
+        row.querySelector("button").dataset.path = w.filePath;
+        row.querySelector("button").setAttribute("aria-label", "Skip " + w.fileName);
+        row.querySelector("b").textContent = w.fileName;
+        box.appendChild(row);
+      }
+      row.querySelector("span").textContent = w.message || w.status;
+      const bar = row.querySelector("progress");
+      bar.hidden = !(w.status === "uploading" && w.bytesTotal > 0);
+      bar.value = w.bytesTotal > 0 ? w.bytesUploaded / w.bytesTotal : 0;
+      row.querySelector("button").hidden = w.status === "finalizing" || w.status === "error";
+    }
+  }
+
+  function drawLog(st) {
+    const lines = [];
+    if (st.lastError) lines.push(["Last error", st.lastError]);
+    if (st.album) lines.push(["Album " + st.album.albumName, st.album.error || (st.album.isComplete ? `${st.album.itemsAdded} added` : "adding…")]);
+    for (const w of st.warnings || []) lines.push([w.paths.join(", "), w.message]);
+    for (const r of (st.results || []).slice(-100).reverse()) {
+      lines.push([r.fileName, r.isError ? "Failed: " + r.errorMessage : r.skipped ? r.skipReason : "Uploaded"]);
+    }
+    const box = q("#upLog");
+    box.hidden = !lines.length;
+    const html = `<h3>Results</h3>` + lines.map(([a, b]) => `<div class="uprow"><div class="grow"><b>${esc(a)}</b><span class="faint">${esc(b)}</span></div></div>`).join("");
+    if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+  }
+
+  function draw() {
+    const st = status;
+    const finished = (st.done || 0) + (st.failed || 0) + (st.skipped || 0);
+    q("#upProgress").hidden = !(sending || st.running || finished);
+    q("#upControls").hidden = !st.running;
+    q("#upHead").textContent = sending ? "Sending to Photon"
+      : st.paused ? "Paused"
+      : st.scanning ? "Checking files"
+      : st.running ? "Uploading to Google Photos" : "Finished";
+    q("#upBar").value = sending ? sending.pct / 100 : (st.total ? finished / st.total : 0);
+    q("#upCounts").textContent = sending
+      ? `${sending.count} files, ${sending.pct}% sent. Keep this tab open until it reaches 100%.`
+      : `${finished} of ${st.total || 0} files · ${st.done || 0} uploaded · ${st.skipped || 0} skipped · ${st.failed || 0} failed`;
+    q("#upPause").textContent = st.paused ? "Resume" : "Pause";
+    drawWorkers(st.running ? st.workers || [] : []);
+    const queued = st.queued || [];
+    q("#upQueue").innerHTML = queued.length
+      ? `<p class="muted">Waiting: ${queued.map(b => `${b.total} file${b.total === 1 ? "" : "s"}`).join(", ")}</p>` : "";
+    drawLog(st);
+    drawResume();
+  }
+
+  async function refresh() {
+    clearTimeout(timer);
+    if (!el.isConnected) return;
+    try {
+      const was = status.running;
+      status = await api("/api/upload/status");
+      if (was && !status.running) await refreshState();
+    } catch (e) {
+      if (e.message === "unauthorized") return;
+    }
+    if (!el.isConnected) return;
+    q("#upStart").disabled = !picked.length || !!sending;
+    draw();
+    clearTimeout(timer);
+    timer = setTimeout(refresh, sending || status.running ? 1000 : 4000);
+  }
+  refreshState().then(refresh);
+}
+
+// Settings panel for how uploads behave.
+function uploadSettingsPanel() {
+  const local = isLocalPage();
+  const panel = h(`<div class="panel"><h3>Uploads</h3><p class="faint">Loading…</p></div>`);
+  const check = (key, label, hint, localOnly) => `
+    <label class="opt"><input type="checkbox" name="${key}" ${localOnly && !local ? "disabled" : ""}>
+      <span><b>${label}</b><small>${hint}</small></span></label>`;
+  api("/api/settings").then((saved) => {
+    const form = h(`<form>
+      ${check("useQuota", "Original quality", "No compression. Counts against your storage quota.")}
+      ${check("saver", "Storage saver", "Compress photos and videos to use less space.")}
+      ${check("useExifDate", "Use the date the photo was taken", "Reads the capture date stored in the photo.")}
+      ${check("setDateFromFilename", "Read the date from the file name", "Used when a photo has no capture date.")}
+      ${check("forceUpload", "Upload duplicates too", "Skips the duplicate check and sends everything.")}
+      ${check("recursive", "Include subfolders", "For folders uploaded by path on this computer.")}
+      <label class="field"><span>Skip folders named</span><input type="text" name="excludePattern"></label>
+      <label class="field"><span>Uploads at once (1 to 32)</span><input type="number" name="uploadThreads" min="1" max="32" required></label>
+      ${local ? "" : `<p class="faint">The settings below can only be changed on the computer running Photon.</p>`}
+      ${check("disableUnsupportedFilesFilter", "Try unsupported file types", "Sends files Google Photos may reject.", true)}
+      ${check("deleteFromHost", "Move originals to the Recycle Bin", "Only for files uploaded by path. Files on the device you are browsing from are never touched.", true)}
+      ${check("permanentDelete", "Delete originals permanently", "Only with the option above. Deleted files cannot be recovered.", true)}
+      <label class="field"><span>Proxy</span><input type="text" name="proxy" placeholder="http://host:port" ${local ? "" : "disabled"}></label>
+      <button class="btn primary" type="submit">Save upload settings</button>
+    </form>`);
+    const fields = [...form.querySelectorAll("[name]")];
+    for (const f of fields) {
+      if (f.type === "checkbox") f.checked = !!saved[f.name];
+      else f.value = saved[f.name] ?? "";
+    }
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const next = { ...saved };
+      for (const f of fields) {
+        next[f.name] = f.type === "checkbox" ? f.checked : f.type === "number" ? Number(f.value) : f.value.trim();
+      }
+      const save = async () => {
+        try {
+          saved = await api("/api/settings", { method: "PUT", json: next });
+          toast("Upload settings saved", "ok");
+          await refreshState();
+        } catch (err) { toast(err.message, "err"); }
+      };
+      const risky = next.deleteFromHost && next.permanentDelete && !(saved.deleteFromHost && saved.permanentDelete);
+      if (risky) confirmModal("Delete originals permanently?", "After each upload the file on this computer is erased. It cannot be recovered.", save);
+      else save();
+    });
+    panel.querySelector("p").replaceWith(form);
+  }).catch((e) => { panel.querySelector("p").textContent = e.message; });
+  return panel;
+}
+// ---- End upload --------------------------------------------------------------
+
 function renderSettings(content, titleEl) {
   titleEl.textContent = "Settings";
   const st = S.state || {};
@@ -3373,6 +3674,7 @@ function renderSettings(content, titleEl) {
     </div>
   </div>`);
   content.appendChild(el);
+  el.lastElementChild.before(uploadSettingsPanel());
 
   drawAccounts(el.querySelector("#accts"));
 
@@ -3625,6 +3927,7 @@ function render() {
   const contentFns = {
     library: renderLibrary,
     albums: renderAlbums,
+    upload: renderUpload,
     settings: renderSettings,
   };
   renderShell((content, title) => contentFns[S.route.view](content, title));

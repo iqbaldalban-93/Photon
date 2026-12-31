@@ -1,10 +1,18 @@
 package backend
 
-import "time"
+import (
+	"time"
+
+	"app/internal/resumebatch"
+)
 
 type StartUploadEvent struct {
 	Files []string `json:"files"`
 	Album string   `json:"album"`
+}
+
+type ResumeUploadEvent struct {
+	Parts []resumebatch.Pending `json:"parts"`
 }
 
 type SkipFileEvent struct {

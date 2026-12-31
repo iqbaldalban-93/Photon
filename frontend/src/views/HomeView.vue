@@ -292,184 +292,184 @@ async function pickWatchedFolder() {
             :icon="Images"
             hint="No album: uploads go to your library only. New album: creates one with the name you type. Existing: adds to an album you pick. If none are listed, choose New album."
           >
-          <div
-            class="grid grid-cols-3 gap-1 rounded-full bg-muted p-1"
-            role="radiogroup"
-            aria-label="Album destination"
-          >
-            <button
-              v-for="option in albumModeOptions"
-              :key="option.value"
-              type="button"
-              role="radio"
-              :aria-checked="albums.albumMode.value === option.value"
-              class="h-8 cursor-pointer rounded-full text-[13px] font-semibold transition-colors"
-              :class="albums.albumMode.value === option.value
-                ? 'bg-foreground text-background'
-                : 'text-muted-foreground hover:text-foreground'"
-              @click="albums.albumMode.value = option.value"
+            <div
+              class="grid grid-cols-3 gap-1 rounded-full bg-muted p-1"
+              role="radiogroup"
+              aria-label="Album destination"
             >
-              {{ option.label }}
-            </button>
-          </div>
-          <Input
-            v-if="albums.albumMode.value === 'new'"
-            v-model="albums.newAlbumName.value"
-            type="text"
-            placeholder="Name the new album"
-          />
-          <template v-else-if="albums.albumMode.value === 'existing'">
-            <div class="flex gap-2">
-              <Select v-model="pickedAlbumKey">
-                <SelectTrigger class="min-w-0 flex-1">
-                  <SelectValue :placeholder="albumPickerPlaceholder">
-                    <template v-if="pickedAlbum">
-                      {{ albumLabel(pickedAlbum) }}
-                    </template>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent class="max-h-64">
-                  <SelectItem
-                    v-for="album in albums.remoteAlbums.value"
-                    :key="album.key"
-                    :value="album.key"
-                    class="text-[13px]"
-                  >
-                    <span class="truncate">{{ albumLabel(album) }}</span>
-                  </SelectItem>
-                </SelectContent>
-              </Select>
+              <button
+                v-for="option in albumModeOptions"
+                :key="option.value"
+                type="button"
+                role="radio"
+                :aria-checked="albums.albumMode.value === option.value"
+                class="h-8 cursor-pointer rounded-full text-[13px] font-semibold transition-colors"
+                :class="albums.albumMode.value === option.value
+                  ? 'bg-foreground text-background'
+                  : 'text-muted-foreground hover:text-foreground'"
+                @click="albums.albumMode.value = option.value"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+            <Input
+              v-if="albums.albumMode.value === 'new'"
+              v-model="albums.newAlbumName.value"
+              type="text"
+              placeholder="Name the new album"
+            />
+            <template v-else-if="albums.albumMode.value === 'existing'">
+              <div class="flex gap-2">
+                <Select v-model="pickedAlbumKey">
+                  <SelectTrigger class="min-w-0 flex-1">
+                    <SelectValue :placeholder="albumPickerPlaceholder">
+                      <template v-if="pickedAlbum">
+                        {{ albumLabel(pickedAlbum) }}
+                      </template>
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent class="max-h-64">
+                    <SelectItem
+                      v-for="album in albums.remoteAlbums.value"
+                      :key="album.key"
+                      :value="album.key"
+                      class="text-[13px]"
+                    >
+                      <span class="truncate">{{ albumLabel(album) }}</span>
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  class="size-10"
+                  title="Refresh album list"
+                  :disabled="albums.remoteAlbumsLoading.value"
+                  @click="albums.fetchRemoteAlbums(true)"
+                >
+                  <RotateCw
+                    :size="15"
+                    :class="albums.remoteAlbumsLoading.value ? 'animate-spin' : ''"
+                  />
+                </Button>
+              </div>
+              <p
+                v-if="albums.remoteAlbumsError.value"
+                class="text-xs leading-snug text-destructive"
+              >
+                Couldn't load your albums. Press refresh to try again.
+              </p>
+            </template>
+          </SectionCard>
+
+          <SectionCard
+            title="Watched folders"
+            :icon="FolderSync"
+            hint="Media in a watched folder uploads on its own, into the destination chosen when you added it. Files already there are checked when the app starts or the folder is added; ones already in your library are skipped."
+          >
+            <template #action>
               <Button
                 variant="secondary"
-                size="icon"
-                class="size-10"
-                title="Refresh album list"
-                :disabled="albums.remoteAlbumsLoading.value"
-                @click="albums.fetchRemoteAlbums(true)"
+                size="sm"
+                :disabled="watchers.isAddingWatcher.value"
+                @click="pickWatchedFolder"
               >
-                <RotateCw
-                  :size="15"
-                  :class="albums.remoteAlbumsLoading.value ? 'animate-spin' : ''"
-                />
+                <FolderPlus :size="15" />
+                Watch a folder
               </Button>
+            </template>
+
+            <div
+              v-if="watchers.watchedFolders.value.length"
+              class="flex flex-col gap-1.5"
+            >
+              <div
+                v-for="w in watchers.watchedFolders.value"
+                :key="w.path"
+                class="flex items-center gap-3 rounded-2xl bg-muted px-3 py-2.5"
+                :class="w.enabled ? '' : 'opacity-60'"
+              >
+                <span class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-raised">
+                  <FolderOpen
+                    :size="15"
+                    class="text-primary"
+                  />
+                </span>
+                <div class="min-w-0 flex-1">
+                  <p
+                    class="truncate text-[13px] font-semibold"
+                    :title="w.path"
+                  >
+                    {{ baseName(w.path) }}
+                  </p>
+                  <Input
+                    v-if="watchers.editingWatcherPath.value === w.path"
+                    v-model="watchers.editWatcherAlbum.value"
+                    class="mt-1 h-7 rounded-lg px-2 text-xs"
+                    placeholder="Album name, AF1Qip key, or empty"
+                    @keydown.enter="watchers.saveWatcherAlbum(w.path)"
+                  />
+                  <p
+                    v-else
+                    class="truncate text-xs text-muted-foreground"
+                  >
+                    {{ w.enabled ? watchedAlbumLabel(w.album) : 'Paused' }}
+                  </p>
+                </div>
+                <template v-if="watchers.editingWatcherPath.value === w.path">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="size-8 shrink-0 text-success"
+                    title="Save album"
+                    @click="watchers.saveWatcherAlbum(w.path)"
+                  >
+                    <Check :size="16" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="size-8 shrink-0"
+                    title="Cancel"
+                    @click="watchers.cancelWatcherEdit"
+                  >
+                    <X :size="15" />
+                  </Button>
+                </template>
+                <template v-else>
+                  <Switch
+                    class="shrink-0"
+                    :model-value="w.enabled"
+                    title="Pause or resume this watcher"
+                    @update:model-value="(v: boolean) => watchers.toggleWatcher(w.path, v)"
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="size-8 shrink-0"
+                    title="Change album"
+                    @click="watchers.startWatcherEdit(w.path, w.album)"
+                  >
+                    <Pencil :size="14" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="size-8 shrink-0"
+                    title="Stop watching"
+                    @click="watchers.removeWatcher(w.path)"
+                  >
+                    <X :size="15" />
+                  </Button>
+                </template>
+              </div>
             </div>
             <p
-              v-if="albums.remoteAlbumsError.value"
-              class="text-xs leading-snug text-destructive"
+              v-else
+              class="text-[13px] text-muted-foreground"
             >
-              Couldn't load your albums. Press refresh to try again.
+              No folders watched yet.
             </p>
-          </template>
-        </SectionCard>
-
-        <SectionCard
-          title="Watched folders"
-          :icon="FolderSync"
-          hint="Media in a watched folder uploads on its own, into the destination chosen when you added it. Files already there are checked when the app starts or the folder is added; ones already in your library are skipped."
-        >
-          <template #action>
-            <Button
-              variant="secondary"
-              size="sm"
-              :disabled="watchers.isAddingWatcher.value"
-              @click="pickWatchedFolder"
-            >
-              <FolderPlus :size="15" />
-              Watch a folder
-            </Button>
-          </template>
-
-          <div
-            v-if="watchers.watchedFolders.value.length"
-            class="flex flex-col gap-1.5"
-          >
-            <div
-              v-for="w in watchers.watchedFolders.value"
-              :key="w.path"
-              class="flex items-center gap-3 rounded-2xl bg-muted px-3 py-2.5"
-              :class="w.enabled ? '' : 'opacity-60'"
-            >
-              <span class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-raised">
-                <FolderOpen
-                  :size="15"
-                  class="text-primary"
-                />
-              </span>
-              <div class="min-w-0 flex-1">
-                <p
-                  class="truncate text-[13px] font-semibold"
-                  :title="w.path"
-                >
-                  {{ baseName(w.path) }}
-                </p>
-                <Input
-                  v-if="watchers.editingWatcherPath.value === w.path"
-                  v-model="watchers.editWatcherAlbum.value"
-                  class="mt-1 h-7 rounded-lg px-2 text-xs"
-                  placeholder="Album name, AF1Qip key, or empty"
-                  @keydown.enter="watchers.saveWatcherAlbum(w.path)"
-                />
-                <p
-                  v-else
-                  class="truncate text-xs text-muted-foreground"
-                >
-                  {{ w.enabled ? watchedAlbumLabel(w.album) : 'Paused' }}
-                </p>
-              </div>
-              <template v-if="watchers.editingWatcherPath.value === w.path">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="size-8 shrink-0 text-success"
-                  title="Save album"
-                  @click="watchers.saveWatcherAlbum(w.path)"
-                >
-                  <Check :size="16" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="size-8 shrink-0"
-                  title="Cancel"
-                  @click="watchers.cancelWatcherEdit"
-                >
-                  <X :size="15" />
-                </Button>
-              </template>
-              <template v-else>
-                <Switch
-                  class="shrink-0"
-                  :model-value="w.enabled"
-                  title="Pause or resume this watcher"
-                  @update:model-value="(v: boolean) => watchers.toggleWatcher(w.path, v)"
-                />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="size-8 shrink-0"
-                  title="Change album"
-                  @click="watchers.startWatcherEdit(w.path, w.album)"
-                >
-                  <Pencil :size="14" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="size-8 shrink-0"
-                  title="Stop watching"
-                  @click="watchers.removeWatcher(w.path)"
-                >
-                  <X :size="15" />
-                </Button>
-              </template>
-            </div>
-          </div>
-          <p
-            v-else
-            class="text-[13px] text-muted-foreground"
-          >
-            No folders watched yet.
-          </p>
           </SectionCard>
         </div>
       </template>

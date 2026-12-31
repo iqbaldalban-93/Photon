@@ -18,6 +18,7 @@ type workerDeps struct {
 	app               AppInterface
 	paused            pauseGate
 	skipRequested     func(path string) bool
+	track             func(path string, cancel context.CancelFunc) (untrack func())
 	concurrency       *AdaptiveConcurrency
 	fileMetaFor       func(path string) (fileMeta, bool)
 	cfg               Config
@@ -37,6 +38,22 @@ func startUploadWorker(workerID int, deps workerDeps, workChan <-chan UploadWork
 
 	callback := func(event string, data any) {
 		app.EmitEvent(event, data)
+	}
+
+	reportSkipped := func(path string) {
+		results <- FileUploadResult{Path: path, Skipped: true, SkipCode: "user-skip", SkipReason: "Skipped by user"}
+		app.EmitEvent(EventThreadStatus, ThreadStatus{
+			WorkerID: workerID,
+			Status:   "completed",
+			FilePath: path,
+			FileName: filepath.Base(path),
+			Message:  "Skipped by user",
+		})
+		app.EmitEvent(EventThreadStatus, ThreadStatus{
+			WorkerID: workerID,
+			Status:   "idle",
+			Message:  "Waiting for next file...",
+		})
 	}
 
 	for item := range workChan {
@@ -62,20 +79,9 @@ func startUploadWorker(workerID int, deps workerDeps, workChan <-chan UploadWork
 
 		path := uploadWorkPrimaryPath(item)
 
-		if deps.skipRequested != nil && deps.skipRequested(path) {
-			results <- FileUploadResult{Path: path, Skipped: true, SkipCode: "user-skip", SkipReason: "Skipped by user"}
-			app.EmitEvent(EventThreadStatus, ThreadStatus{
-				WorkerID: workerID,
-				Status:   "completed",
-				FilePath: path,
-				FileName: filepath.Base(path),
-				Message:  "Skipped by user",
-			})
-			app.EmitEvent(EventThreadStatus, ThreadStatus{
-				WorkerID: workerID,
-				Status:   "idle",
-				Message:  "Waiting for next file...",
-			})
+		skipped := func() bool { return deps.skipRequested != nil && deps.skipRequested(path) }
+		if skipped() {
+			reportSkipped(path)
 			continue
 		}
 
@@ -91,9 +97,24 @@ func startUploadWorker(workerID int, deps workerDeps, workChan <-chan UploadWork
 			return
 		}
 
-		mediaKey, existing, err := safeUploadWorkItem(ctx, deps, item, workerID, callback)
+		untrack := func() {}
+		if deps.track != nil {
+			untrack = deps.track(path, cancelUpload)
+		}
+		var mediaKey string
+		var existing bool
+		var err error
+		if !skipped() { // skipped while waiting for a slot
+			mediaKey, existing, err = safeUploadWorkItem(ctx, deps, item, workerID, callback)
+		}
+		untrack()
 		if deps.concurrency != nil {
 			deps.concurrency.Release()
+		}
+		if mediaKey == "" && skipped() {
+			cancelUpload()
+			reportSkipped(path)
+			continue
 		}
 		if err != nil && mediaKey != "" {
 			results <- uploadSuccessResult(path, mediaKey, existing)

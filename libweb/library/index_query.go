@@ -40,7 +40,7 @@ func (ix *Index) Query(spec QuerySpec) QueryResult {
 	ix.mu.RLock()
 	if ix.queryCache != nil {
 		if res, ok := ix.queryCache[cacheKey]; ok {
-			ix.mu.RUnlock()
+			defer ix.mu.RUnlock()
 			return ix.page(res, spec.Offset, spec.Limit)
 		}
 	}
@@ -66,6 +66,7 @@ func (ix *Index) Query(spec QuerySpec) QueryResult {
 		matched = append(matched, it)
 	}
 	matched = collapseByIdentity(matched)
+	sortByKey(matched)
 
 	switch spec.Sort {
 	case "old":
@@ -98,6 +99,12 @@ func (ix *Index) Query(spec QuerySpec) QueryResult {
 	res := QueryResult{Items: matched, Total: len(matched)}
 	ix.cacheQuery(cacheKey, res)
 	return ix.page(res, spec.Offset, spec.Limit)
+}
+
+// sortByKey gives a fixed starting order (map order is random), so the stable
+// sorts below keep equal items in the same place from one page to the next.
+func sortByKey(items []*Item) {
+	sort.Slice(items, func(i, j int) bool { return items[i].MediaKey < items[j].MediaKey })
 }
 
 // shuffleItems orders items pseudo-randomly but deterministically for a given
@@ -235,6 +242,7 @@ func (ix *Index) queryRecent(spec QuerySpec, days int) QueryResult {
 		matched = append(matched, it)
 	}
 	matched = collapseByIdentity(matched)
+	sortByKey(matched)
 
 	at := func(it *Item) int64 { return up[it.MediaKey] }
 	switch spec.Sort {

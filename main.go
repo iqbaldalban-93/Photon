@@ -137,6 +137,14 @@ func runGUI() {
 		}
 	})
 
+	wailsApp.Event.On(backend.EventResumeUpload, func(e *application.CustomEvent) {
+		if data, ok := e.Data.(backend.ResumeUploadEvent); ok {
+			uploadManager.ResumeBatches(app, data.Parts)
+		} else {
+			wailsApp.Logger.Error("resumeUpload: unexpected data type", "type", fmt.Sprintf("%T", e.Data))
+		}
+	})
+
 	wailsApp.Event.On(backend.EventSkipFile, func(e *application.CustomEvent) {
 		if data, ok := e.Data.(backend.SkipFileEvent); ok {
 			uploadManager.SkipFile(data.Path)
@@ -151,11 +159,7 @@ func runGUI() {
 
 	wailsApp.Event.On(backend.EventCheckResumableBatch, func(e *application.CustomEvent) {
 		if batch := backend.LoadAndClearResumableBatch(); batch != nil {
-			wailsApp.Event.Emit(backend.EventResumableBatchFound, backend.ResumableBatchInfo{
-				Files: batch.Paths,
-				Album: batch.Album,
-				Total: batch.Total,
-			})
+			wailsApp.Event.Emit(backend.EventResumableBatchFound, backend.NewResumableBatchInfo(batch))
 		}
 	})
 

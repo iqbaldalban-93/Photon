@@ -42,7 +42,7 @@ type Options struct {
 
 	OnAccountApplied func(email string)
 
-	UploadTimes func(account string, since int64) map[string]int64
+	UploadTimes  func(account string, since int64) map[string]int64
 	RecordUpload func(account, path string, size, mtime int64, sha1 []byte, mediaKey string)
 }
 
@@ -117,6 +117,8 @@ func Start(log *slog.Logger, opt Options) (*Instance, error) {
 			syncMgr.Trigger(false)
 		}
 	})
+
+	uploadx.CleanStaleTemp()
 
 	if opt.RecordUpload != nil {
 		uploads.SetRecorder(func(path string, size, mtime int64, sha1 []byte, mediaKey string) {
@@ -205,7 +207,7 @@ func (i *Instance) Stop() {
 	i.stopOnce.Do(func() {
 		close(i.stopTick)
 		i.syncMgr.Cancel()
-		i.uploads.Cancel()
+		i.uploads.Shutdown()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()

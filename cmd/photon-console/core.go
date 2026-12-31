@@ -213,12 +213,17 @@ func (c *core) cancelUploads() {
 	c.uploads.Cancel()
 }
 
-func (c *core) resumable() (paths []string, album string, ok bool) {
-	b := backend.LoadAndClearResumableBatch()
-	if b == nil || len(b.Paths) == 0 {
-		return nil, "", false
+func (c *core) resumable() *backend.ResumableBatch {
+	return backend.LoadAndClearResumableBatch()
+}
+
+// resumeUpload restarts every saved batch, in order: the first runs, the rest queue.
+func (c *core) resumeUpload(batch *backend.ResumableBatch) error {
+	if c.selectedAccount() == "" {
+		return errors.New("no Google account yet: add one under Accounts first")
 	}
-	return b.Paths, b.Album, true
+	go c.uploads.ResumeBatches(c.app, batch.Parts())
+	return nil
 }
 
 type toggle struct {

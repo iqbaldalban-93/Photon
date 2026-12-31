@@ -46,6 +46,7 @@ function writeCache(account: string) {
     const data: AlbumCache = { key: existingAlbumKeyValue.value, albums: remoteAlbums.value }
     localStorage.setItem(CACHE_PREFIX + account, JSON.stringify(data))
   } catch {
+    // The cache is optional: storage may be full or blocked.
   }
 }
 

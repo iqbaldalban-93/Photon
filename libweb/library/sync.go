@@ -20,6 +20,13 @@ type SyncStatus struct {
 	LastError    string    `json:"lastError,omitempty"`
 }
 
+// libraryAPI is the part of gphotos.Api a sync needs; tests use a fake.
+type libraryAPI interface {
+	GetLibraryState(ctx context.Context, syncToken string) ([]byte, error)
+	GetLibraryPageInit(ctx context.Context, resumeToken string) ([]byte, error)
+	GetLibraryPage(ctx context.Context, resumeToken, syncToken string) ([]byte, error)
+}
+
 type SyncManager struct {
 	index *Index
 	log   *slog.Logger
@@ -143,8 +150,13 @@ func (sm *SyncManager) run(ctx context.Context, full bool) error {
 		return err
 	}
 
-	_, _, initDone := sm.index.Tokens()
-	if full {
+	return sm.sync(ctx, api, full)
+}
+
+func (sm *SyncManager) sync(ctx context.Context, api libraryAPI, full bool) error {
+	syncToken, resumeToken, initDone := sm.index.Tokens()
+	// Earlier versions could lose the sync token; only a full listing gets it back.
+	if full || (syncToken == "" && (initDone || resumeToken != "")) {
 		sm.index.ResetForFullSync()
 		initDone = false
 	}
@@ -155,13 +167,16 @@ func (sm *SyncManager) run(ctx context.Context, full bool) error {
 	return sm.deltaSync(ctx, api)
 }
 
-func (sm *SyncManager) initialSync(ctx context.Context, api *gphotos.Api) error {
+func (sm *SyncManager) initialSync(ctx context.Context, api libraryAPI) error {
 	syncToken, resumeToken, _ := sm.index.Tokens()
 
 	if resumeToken != "" {
+		// Finish the interrupted listing, then ask only for what changed since it began.
 		if err := sm.processPagesInit(ctx, api, resumeToken); err != nil {
 			return err
 		}
+		sm.index.SetInitDone()
+		return sm.deltaSync(ctx, api)
 	}
 
 	sm.setPhase("init")
@@ -173,6 +188,9 @@ func (sm *SyncManager) initialSync(ctx context.Context, api *gphotos.Api) error 
 	if err != nil {
 		return err
 	}
+	// A full listing has no deletions, so start empty or removed items stay forever.
+	// Only now that the server has answered, so a failed request loses nothing.
+	sm.index.Clear()
 	sm.index.ApplyPage(page)
 	sm.index.SetTokens(page.SyncToken, page.ResumeToken)
 	sm.bumpPage(len(page.Items), len(page.Deletions))
@@ -186,7 +204,7 @@ func (sm *SyncManager) initialSync(ctx context.Context, api *gphotos.Api) error 
 	return sm.index.Save()
 }
 
-func (sm *SyncManager) processPagesInit(ctx context.Context, api *gphotos.Api, resumeToken string) error {
+func (sm *SyncManager) processPagesInit(ctx context.Context, api libraryAPI, resumeToken string) error {
 	sm.setPhase("pages")
 	next := resumeToken
 	for {
@@ -212,7 +230,7 @@ func (sm *SyncManager) processPagesInit(ctx context.Context, api *gphotos.Api, r
 	}
 }
 
-func (sm *SyncManager) deltaSync(ctx context.Context, api *gphotos.Api) error {
+func (sm *SyncManager) deltaSync(ctx context.Context, api libraryAPI) error {
 	const maxCycles = 10
 	previous := ""
 	for cycle := 0; cycle < maxCycles; cycle++ {
@@ -235,7 +253,6 @@ func (sm *SyncManager) deltaSync(ctx context.Context, api *gphotos.Api) error {
 			return err
 		}
 		sm.index.ApplyPage(page)
-		sm.index.SetTokens(page.SyncToken, page.ResumeToken)
 		sm.bumpPage(len(page.Items), len(page.Deletions))
 
 		if page.ResumeToken != "" {
@@ -254,7 +271,6 @@ func (sm *SyncManager) deltaSync(ctx context.Context, api *gphotos.Api) error {
 					return err
 				}
 				sm.index.ApplyPage(ppage)
-				sm.index.SetTokens("", ppage.ResumeToken)
 				sm.bumpPage(len(ppage.Items), len(ppage.Deletions))
 				sm.index.SaveIfStale(20 * time.Second)
 				if ppage.ResumeToken == "" {
@@ -263,6 +279,8 @@ func (sm *SyncManager) deltaSync(ctx context.Context, api *gphotos.Api) error {
 				next = ppage.ResumeToken
 			}
 		}
+		// Only after every page: a failure must leave the old token so nothing is skipped.
+		sm.index.SetTokens(page.SyncToken, "")
 
 		if !page.Continue {
 			break

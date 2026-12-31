@@ -116,18 +116,18 @@ func yesNo(b bool, yes, no string) string {
 }
 
 func (a *app) offerResume() {
-	paths, album, ok := a.c.resumable()
-	if !ok {
+	batch := a.c.resumable()
+	if batch == nil {
 		return
 	}
 	if a.c.selectedAccount() == "" {
 		return
 	}
 	if a.u.Confirm("Resume your last upload?", []string{
-		fmt.Sprintf("The previous session ended with %s still waiting to upload.", tui.Plural(len(paths), "file", "files")),
+		fmt.Sprintf("The previous session ended with %s still waiting to upload.", tui.Plural(backend.NewResumableBatchInfo(batch).Total, "file", "files")),
 		"Files that were already sent are skipped automatically.",
 	}, true) {
-		if err := a.c.startUpload(paths, album); err != nil {
+		if err := a.c.resumeUpload(batch); err != nil {
 			a.fail("Could not resume", err)
 			return
 		}

@@ -22,6 +22,7 @@ func init() {
 	application.RegisterEvent[AlbumStatus](EventAlbumComplete)
 	application.RegisterEvent[AlbumError](EventAlbumError)
 	application.RegisterEvent[SkipFileEvent](EventSkipFile)
+	application.RegisterEvent[ResumeUploadEvent](EventResumeUpload)
 	application.RegisterEvent[CancelQueuedFileEvent](EventCancelQueuedFile)
 	application.RegisterEvent[QueuedFileCancelledEvent](EventQueuedFileCancelled)
 	application.RegisterEvent[UploadConcurrencyStatus](EventUploadConcurrency)
