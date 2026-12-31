@@ -2875,8 +2875,12 @@ function mountVideoPlayer(stage, it) {
         }, { once: true });
       }
       stallArm();
-    }, 5000);
+      // HLS reports data only per finished segment, so give it longer.
+    }, video.__mode === "hls" ? 12000 : 5000);
   };
+  // A new seek or arriving data is not a stall: start the wait again.
+  const stallRestart = () => { if (stallT) { stallClear(); stallArm(); } };
+  ["seeking", "progress"].forEach(ev => video.addEventListener(ev, stallRestart));
   ["waiting", "stalled"].forEach(ev => video.addEventListener(ev, stallArm));
   ["playing", "canplay", "seeked", "pause", "ended", "emptied", "error"].forEach(ev => video.addEventListener(ev, stallClear));
 
